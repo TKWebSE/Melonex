@@ -13,10 +13,11 @@ sealed partial class Studio {
     sealed record Choice(Clip Item) {
         public override string ToString() => $"{Item.TrackId}  {Item.Start/48000.0:F3} – {Item.End/48000.0:F3} 秒";
     }
-    Button undo,redo,split,trim,move;
+    Button undo,redo,split,trim,move,record;
     FlowLayoutPanel actions;
     internal bool ClipKeys => ActiveControl is not (ComboBox or NumericUpDown or TextBoxBase);
     void UpdateActions() {
+        record.Enabled=!InputBlocked && !player.Pending;
         bool ready=!player.Pending && clips.SelectedItem!=null;
         split.Enabled=trim.Enabled=move.Enabled=ready;
         undo.Enabled=ready && model.Edited;
@@ -31,6 +32,8 @@ sealed partial class Studio {
         Controls.Add(tools);
         tools.SendToBack();
         tools.Controls.Add(clips);
+        record=ButtonFor(tools,"録音…",Record);
+        record.Width=72;
         split=ButtonFor(tools,"位置で分割",()=>Edit("split"));
         trim=ButtonFor(tools,"左をトリム",()=>Edit("trim"));
         move=ButtonFor(tools,"位置に移動",()=>Edit("move"));

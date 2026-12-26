@@ -7,7 +7,7 @@ using Dtm.Editing;
 using Dtm.MidiDomain;
 
 readonly record struct ScheduledNote(int Id,Note Note,long Start,long End) {
-    public int Track => 0; // one type-0 SMF track
+    public int Track => 0; // single DTM2 MIDI bus, including confirmed SMF 1 imports
     public int Channel => Note.Channel;
 }
 readonly record struct Source(int Channels,ImmutableArray<byte> Data) {

@@ -13,6 +13,7 @@
     <Compile Include="../Engine.cs;../Studio.cs;../Project.cs" />
     <Compile Include="../clip-domain/Timeline.cs;../midi-domain/MidiDomain.cs;../midi-domain/SmfReader.cs" />
     <Compile Include="../synth-domain/BasicSynth.cs" />
+    <Compile Include="../recorder-domain/Take.cs;../midi-domain/SmfMultiTrackReader.cs" />
     <PackageReference Include="NAudio.Wasapi" Version="[3.4.0]" />
   </ItemGroup>
 </Project>

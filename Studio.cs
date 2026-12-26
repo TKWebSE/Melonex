@@ -238,7 +238,8 @@ sealed partial class Studio : Form {
             Path.GetFileName(file)??"新規",dirty?"* 未保存":"");
 #if M15
         UpdateActions();
-        Text=(Arranged?"DTM   /   クリップ配置・DTM2保存対応   /   ":"DTM   /   ")+(fault ?? player.Status)+(player.Pending?"   シーク待機中":"");
+        Text=(InputBlocked?"入力停止未確認・録音無効 / Windowsのマイクを確認し保存後に終了 / ":"")+
+            (Arranged?"DTM   /   クリップ配置・DTM2保存対応   /   ":"DTM   /   ")+(fault ?? player.Status)+(player.Pending?"   シーク待機中":"");
         foreach(Control row in lanes.Controls)
             foreach(Control child in row.Controls)
                 if(child is Panel) child.Invalidate();

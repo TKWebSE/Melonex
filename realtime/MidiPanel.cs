@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Windows.Forms;
 using System.Drawing;
 using Dtm.MidiDomain;
@@ -7,6 +8,7 @@ using Dtm.MidiDomain;
 sealed partial class Studio {
     readonly ComboBox score=new(){Width=460,DropDownStyle=ComboBoxStyle.DropDownList};
     internal Func<string> PickMidiPath;
+    internal Func<string,bool> ConfirmMerge;
 
     void SetupMidi() {
         var strip=new FlowLayoutPanel{Dock=DockStyle.Top,Height=46};
@@ -26,7 +28,7 @@ sealed partial class Studio {
 
     void ImportMidi() {
         Stop();
-        using var picker=new OpenFileDialog{Filter="SMF 0 (PPQ)|*.mid;*.midi"};
+        using var picker=new OpenFileDialog{Filter="SMF 0 / 1 (PPQ)|*.mid;*.midi"};
         string path;
         if(PickMidiPath!=null) path=PickMidiPath();
         else {
@@ -38,12 +40,21 @@ sealed partial class Studio {
         if(stream.Length>SmfReader.MaxBytes) throw new InvalidDataException("MIDI ファイルは16 MiBまでです。");
         var bytes=new byte[checked((int)stream.Length)];
         stream.ReadExactly(bytes);
-        var smf=SmfReader.Read(bytes);
-        var notes=smf.GetNotes();
+        var smf=SmfMultiTrackReader.Read(bytes);
+        var notes=smf.GetNotes().Select(t=>t.Note).ToArray();
+        var tracks=smf.GetTracks();
+        int skipped=tracks.Sum(t=>t.SkippedMetaEvents);
         if(notes.Length==0) throw new InvalidDataException("ノートがありません。");
+        if(smf.Format==1) {
+            string message=$"SMF 1 の {tracks.Length} トラックを単一の音源にまとめます。\n"+
+                $"拍子 {smf.Meter.Numerator}/{smf.Meter.Denominator}、除外メタ {skipped} 件。\n"+
+                "チャンネルは維持します。トラック区分・名前・終端の無音は保存されません。続けますか？";
+            if(!(ConfirmMerge?.Invoke(message) ?? (MessageBox.Show(this,message,"MIDI 読込",
+                MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)==DialogResult.Yes))) return;
+        }
         if(model.Notes.Count!=0 && MessageBox.Show(this,"現在のMIDIノートとテンポを置換しますか？ 元に戻せません。",
             "DTM",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes) return;
-        SetMidi(smf.Tempo,notes,smf.Meter,smf.SkippedMetaEvents);
+        SetMidi(smf.Tempo,notes,smf.Meter,skipped);
     }
 
     internal void SetMidi(TempoMap tempo,Note[] notes,Meter meter=null,int skipped=0) {
@@ -72,7 +83,7 @@ sealed partial class Studio {
         try {
             score.Items.Clear();
             score.Items.Add($"{model.Meter.Numerator}/{model.Meter.Denominator}  |  メタ {model.SkippedMetaEvents} 件除外  |  {model.Notes.Count} 音  |  PPQ {model.Tempo.Ppq}");
-            score.Items.Add($"MIDI 1  |  テンポ {points.Length} 件  |  除外したメタ情報の内容は保存されません");
+            score.Items.Add($"統合MIDI  |  テンポ {points.Length} 件  |  除外したメタ情報の内容は保存されません");
             for(int i=0;i<Math.Min(128,points.Length);i++)
                 score.Items.Add($"Tick {points[i].Tick}   {60000000.0/points[i].MicrosecondsPerQuarter:F2} BPM");
             for(int i=0;i<Math.Min(512,model.Notes.Count);i++) {

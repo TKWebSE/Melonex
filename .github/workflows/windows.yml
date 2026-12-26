@@ -20,3 +20,8 @@ jobs:
           persist-credentials: false
       - shell: pwsh
         run: .\realtime\build.ps1 -InstallSdk
+      - name: Recorder and clip domain regression
+        shell: powershell
+        run: |
+          .\recorder-domain\build.ps1
+          .\clip-domain\build.ps1
