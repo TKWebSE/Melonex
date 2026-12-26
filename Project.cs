@@ -34,7 +34,7 @@ static class Project {
         }
     }
 
-    static bool SameContents(string path,string temp) {
+    internal static bool SameContents(string path,string temp) {
         using(var a=File.OpenRead(path))
         using(var b=File.OpenRead(temp)) {
             if(a.Length!=b.Length) return false;

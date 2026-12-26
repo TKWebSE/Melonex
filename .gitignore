@@ -7,3 +7,4 @@
 *.zip
 /realtime/bin/
 /realtime/obj/
+*.dtm2

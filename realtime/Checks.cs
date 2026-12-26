@@ -225,7 +225,7 @@ static class Checks {
     }
     static void UI(Mix mix,bool device) {
         using var ui=new Studio();
-        string path=Path.Combine(Path.GetTempPath(),Guid.NewGuid()+".dtm");
+        string path=Path.Combine(Path.GetTempPath(),Guid.NewGuid()+".dtm2");
         ui.ResetMix(mix,path);
         ui.Show(); Application.DoEvents();
         var row=ui.Controls.OfType<FlowLayoutPanel>().Single(p=>p.AutoScroll).Controls[0];
@@ -258,7 +258,7 @@ static class Checks {
             ui.Toggle();
         }
         Require((bool)shortcut.Invoke(ui,new object[]{msg,Keys.Control|Keys.S}),"Ctrl+S");
-        try { Require(Project.Load(path)[0].Gain==60,"save"); }
+        try { Require(Dtm2.Load(path).Mix[0].Gain==60,"save"); }
         finally { File.Delete(path); }
         Console.WriteLine($"UI DPI {ui.DeviceDpi}, row {row.Size}");
         ui.ResetMix(new Mix(),null);
@@ -270,6 +270,7 @@ static class Checks {
             Reference();
             Ramps();
             IntegrationChecks.Run();
+            StorageChecks.Run();
             Buffered();
             ConcurrentSeeks();
             Load();

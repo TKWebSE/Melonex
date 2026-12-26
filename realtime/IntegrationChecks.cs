@@ -88,7 +88,9 @@ static class IntegrationChecks {
             Project.Save(file,Signal(),false,false);
             var original=File.ReadAllBytes(file);
             using var ui=new Studio();
-            ui.ResetMix(Project.Load(file),file);
+            ui.OpenFile(file);
+            string saved=Path.Combine(dir,"edit.dtm2");
+            ui.PickProjectPath=()=>saved;
             ui.Show();
             Application.DoEvents();
             var panel=ui.Controls.OfType<FlowLayoutPanel>().Single(p=>p.Controls.OfType<ComboBox>().Any());
@@ -105,7 +107,7 @@ static class IntegrationChecks {
             var bar=ui.Controls.OfType<FlowLayoutPanel>().Single(p=>p.Controls.Cast<Control>().Any(b=>b.Text=="保存"));
             bool Enabled(string label)=>bar.Controls.Cast<Control>().Single(b=>b.Text==label).Enabled;
             ui.Jump(200); Click("位置で分割");
-            Check(!Enabled("保存") && !Enabled("＋ WAV") && !Enabled("別名保存"),"arranged actions");
+            Check(Enabled("保存") && !Enabled("＋ WAV") && Enabled("別名保存"),"arranged actions");
             Check(ui.mix.Plan.Regions.Length==2,"split");
             ui.Jump(250); Click("左をトリム");
             ui.Jump(300); Click("位置に移動");
@@ -120,9 +122,18 @@ static class IntegrationChecks {
             var data=File.ReadAllBytes(wav);
             Check(BitConverter.ToInt16(data,44+4*299)==0 &&
                 BitConverter.ToInt16(data,44+4*300)==1250,"edited export");
+            bar.Controls.OfType<Button>().Single(b=>b.Text=="保存").PerformClick();
+            Check(File.Exists(saved) && original.SequenceEqual(File.ReadAllBytes(file)),"migration save");
             for(int i=0;i<4;i++) Click("元に戻す");
             Check(Enabled("保存") && Enabled("＋ WAV"),"reset actions");
             Check(ui.mix.Plan==null && ui.mix.Frames==480,"undo baseline");
+            ui.OpenFile(saved);
+            Check(ui.mix.Frames==530 && ui.mix.Plan.Regions.Length==2,"UI reopen");
+            using var stream=new MemoryStream();
+            using var writer=new BinaryWriter(stream);
+            ui.mix.Render(writer,0);
+            Check(stream.ToArray().SequenceEqual(data),"reopened PCM");
+            File.Delete(saved);
             ui.ResetMix(new Mix(),null); ui.Close();
         } finally { File.Delete(file); File.Delete(wav); Directory.Delete(dir); }
     }
