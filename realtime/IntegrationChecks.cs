@@ -41,6 +41,9 @@ static class IntegrationChecks {
         timeline.Add(new Clip("B","T1","S1",480,12,100,7));
         var plan=project.Compile();
         Check(plan.Events[0].Start==12000 && plan.Events[0].End==48000,"tempo boundary");
+        Check(plan.Frames==48480,"release length");
+        project.Notes.Clear();
+        plan=project.Compile();
         source.Plan=plan;
         timeline.Move("B","T1",3000000000L);
         Check(project.Compile().Frames==3000000007L && plan.Frames==19,"64-bit and frozen timeline");
@@ -93,7 +96,7 @@ static class IntegrationChecks {
             ui.PickProjectPath=()=>saved;
             ui.Show();
             Application.DoEvents();
-            var panel=ui.Controls.OfType<FlowLayoutPanel>().Single(p=>p.Controls.OfType<ComboBox>().Any());
+            var panel=ui.Controls.OfType<FlowLayoutPanel>().Single(p=>p.Controls.OfType<Button>().Any(b=>b.Text=="位置で分割"));
             void Click(string label) {
                 var b=panel.Controls.OfType<Button>().Single(x=>x.Text==label);
                 Check(b.Visible && b.Bottom<=panel.Height && b.Right<=panel.Width,"button layout");

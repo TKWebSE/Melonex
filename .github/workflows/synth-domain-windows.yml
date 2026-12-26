@@ -1,0 +1,40 @@
+name: Basic synth domain Windows
+on:
+  push:
+    paths:
+      - 'synth-domain/**'
+      - '.github/workflows/synth-domain-windows.yml'
+  pull_request:
+    paths:
+      - 'synth-domain/**'
+      - '.github/workflows/synth-domain-windows.yml'
+permissions:
+  contents: read
+jobs:
+  synth:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: synth-domain
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Windows Framework compiler tests
+        shell: powershell
+        run: |
+          $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+          & $csc /nologo /platform:x64 /out:"$env:RUNNER_TEMP\BasicSynthTests.exe" BasicSynth.cs BasicSynthTests.cs
+          if ($LASTEXITCODE -ne 0) { throw "Compile failed" }
+          & "$env:RUNNER_TEMP\BasicSynthTests.exe"
+          if ($LASTEXITCODE -ne 0) { throw "Tests failed" }
+      - name: .NET 10 SDK tests
+        shell: pwsh
+        run: |
+          dotnet --version
+          if ($LASTEXITCODE -ne 0) { throw "SDK missing" }
+          dotnet build -c Release --no-incremental -o "$env:RUNNER_TEMP\synth-domain-test"
+          if ($LASTEXITCODE -ne 0) { throw "Compile failed" }
+          dotnet "$env:RUNNER_TEMP\synth-domain-test\BasicSynthTests.dll"
+          if ($LASTEXITCODE -ne 0) { throw "Tests failed" }

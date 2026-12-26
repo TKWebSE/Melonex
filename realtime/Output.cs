@@ -63,8 +63,10 @@ sealed class Player : IDisposable {
     }
     public void Dispose() {
         var old=device;
+        var source=blocks;
         device=null;
         blocks=null;
-        old?.Dispose();
+        old?.Dispose(); // join output before touching single-owner synth state
+        source?.StopVoices();
     }
 }

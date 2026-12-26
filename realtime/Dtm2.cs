@@ -139,7 +139,7 @@ static class Dtm2 {
         model.Notes.AddRange(notes);
         var plan=model.Compile();
         Validate(plan,mix.Count);
-        if(model.Custom) mix.Plan=plan;
+        if(model.Custom || !plan.Events.IsEmpty) mix.Plan=plan;
         return (mix,model);
     }
 
