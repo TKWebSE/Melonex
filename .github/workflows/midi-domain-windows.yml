@@ -1,0 +1,48 @@
+name: MIDI domain Windows
+on:
+  push:
+    paths:
+      - 'midi-domain/**'
+      - '.github/workflows/midi-domain-windows.yml'
+  pull_request:
+    paths:
+      - 'midi-domain/**'
+      - '.github/workflows/midi-domain-windows.yml'
+permissions:
+  contents: read
+jobs:
+  midi:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: midi-domain
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Windows Framework compiler tests
+        shell: powershell
+        run: |
+          $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+          & $csc /nologo /platform:x64 /out:"$env:RUNNER_TEMP\MidiDomainTests.exe" MidiDomain.cs MidiDomainTests.cs
+          if ($LASTEXITCODE -ne 0) { throw "Compile failed" }
+          & "$env:RUNNER_TEMP\MidiDomainTests.exe"
+          if ($LASTEXITCODE -ne 0) { throw "Tests failed" }
+          & $csc /nologo /platform:x64 /out:"$env:RUNNER_TEMP\SmfReaderTests.exe" MidiDomain.cs SmfReader.cs SmfReaderTests.cs
+          if ($LASTEXITCODE -ne 0) { throw "Compile failed" }
+          & "$env:RUNNER_TEMP\SmfReaderTests.exe"
+          if ($LASTEXITCODE -ne 0) { throw "Tests failed" }
+      - name: .NET 10 SDK tests
+        shell: pwsh
+        run: |
+          dotnet --version
+          if ($LASTEXITCODE -ne 0) { throw "SDK missing" }
+          dotnet build -c Release --no-incremental -p:StartupObject=MidiDomainTests -o "$env:RUNNER_TEMP\midi-domain-test"
+          if ($LASTEXITCODE -ne 0) { throw "Compile failed" }
+          dotnet "$env:RUNNER_TEMP\midi-domain-test\MidiDomainTests.dll"
+          if ($LASTEXITCODE -ne 0) { throw "Tests failed" }
+          dotnet build -c Release --no-incremental -p:StartupObject=SmfReaderTests -o "$env:RUNNER_TEMP\smf-reader-test"
+          if ($LASTEXITCODE -ne 0) { throw "Compile failed" }
+          dotnet "$env:RUNNER_TEMP\smf-reader-test\MidiDomainTests.dll"
+          if ($LASTEXITCODE -ne 0) { throw "Tests failed" }
