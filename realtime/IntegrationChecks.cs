@@ -59,6 +59,14 @@ static class IntegrationChecks {
         var tiny=new ProjectModel(Signal(),new TempoMap(32767,48000,new[]{new TempoPoint(0,1)}));
         tiny.Notes.Add(new Note(60,80,0,1));
         Check(tiny.Compile().Events[0].End==1,"one-frame minimum");
+        using(var player=new Player(()=>new NullDevice())) {
+            using var editor=new Studio(player);
+            editor.ResetMix(Signal(),null);
+            editor.Jump(50); editor.Toggle(); editor.Jump(300);
+            foreach(string command in new[]{"split","move","trim"}) editor.Edit(command);
+            Check(player.Pending && editor.mix.Plan==null && player.Running,"pending seek edited old frame");
+            editor.Toggle();
+        }
         UI();
         Console.WriteLine("PASS integrated clip PCM, MIDI schedule, validation, UI and DTM1 guard");
     }
@@ -79,7 +87,15 @@ static class IntegrationChecks {
                 Check(b.Visible && b.Bottom<=panel.Height && b.Right<=panel.Width,"button layout");
                 b.PerformClick();
             }
+            panel.Controls.OfType<ComboBox>().Single().Focus();
+            Check(!ui.ClipKeys,"combo focus");
+            var row=ui.Controls.OfType<FlowLayoutPanel>().Single(p=>p.AutoScroll).Controls[0];
+            row.Controls.OfType<NumericUpDown>().First().Focus();
+            Check(!ui.ClipKeys,"numeric focus");
+            var bar=ui.Controls.OfType<FlowLayoutPanel>().Single(p=>p.Controls.Cast<Control>().Any(b=>b.Text=="保存"));
+            bool Enabled(string label)=>bar.Controls.Cast<Control>().Single(b=>b.Text==label).Enabled;
             ui.Jump(200); Click("位置で分割");
+            Check(!Enabled("保存") && !Enabled("＋ WAV") && !Enabled("別名保存"),"arranged actions");
             Check(ui.mix.Plan.Regions.Length==2,"split");
             ui.Jump(250); Click("左をトリム");
             ui.Jump(300); Click("位置に移動");
@@ -95,6 +111,7 @@ static class IntegrationChecks {
             Check(BitConverter.ToInt16(data,44+4*299)==0 &&
                 BitConverter.ToInt16(data,44+4*300)==1250,"edited export");
             for(int i=0;i<4;i++) Click("元に戻す");
+            Check(Enabled("保存") && Enabled("＋ WAV"),"reset actions");
             Check(ui.mix.Plan==null && ui.mix.Frames==480,"undo baseline");
             ui.ResetMix(new Mix(),null); ui.Close();
         } finally { File.Delete(file); File.Delete(wav); Directory.Delete(dir); }

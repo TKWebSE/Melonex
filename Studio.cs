@@ -28,7 +28,7 @@ sealed partial class Studio : Form {
         var bar=new FlowLayoutPanel{Dock=DockStyle.Top,Height=54};
         Controls.AddRange(new Control[]{lanes,seek,status,bar});
 #if M15
-        SetupEditor();
+        SetupEditor(bar);
 #endif
         ButtonFor(bar,"新規",()=>{ if(CanLeave()) ResetMix(new Mix(),null); });
         ButtonFor(bar,"開く",Open);
@@ -62,12 +62,13 @@ sealed partial class Studio : Form {
             MessageBox.Show(this,reason+"\n"+ex.Message,"DTM",MessageBoxButtons.OK,MessageBoxIcon.Error);
         }
     }
-    void ButtonFor(Control panel,string text,Action action) {
+    Button ButtonFor(Control panel,string text,Action action) {
         var b=new Button{Text=text,Width=102,Height=38,FlatStyle=FlatStyle.Flat,
             BackColor=Color.FromArgb(37,58,77)};
         b.FlatAppearance.BorderSize=0;
         b.Click+=(o,e)=>Safe(action);
         panel.Controls.Add(b);
+        return b;
     }
     internal static bool ResolveChanges(DialogResult choice,Func<bool> save) {
         return choice==DialogResult.No || (choice==DialogResult.Yes && save());
@@ -75,7 +76,7 @@ sealed partial class Studio : Form {
     bool CanLeave() {
         if(!dirty) return true;
 #if M15
-        if(Arranged) return MessageBox.Show(this,"クリップ配置は保存できません。未保存の編集をすべて破棄しますか？","DTM",
+        if(Arranged) return MessageBox.Show(this,"クリップ配置は保存できません。「いいえ」で戻り、WAV出力で音声を残せます。\n未保存の編集をすべて破棄しますか？","DTM",
             MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)==DialogResult.Yes;
 #endif
         var choice=MessageBox.Show(this,"変更を保存しますか？\n「いいえ」で変更を破棄します。","DTM",
@@ -205,6 +206,7 @@ sealed partial class Studio : Form {
             player.Running?"再生中":"停止",frame/48000.0,mix.Frames/48000.0,
             Path.GetFileName(file)??"新規",dirty?"* 未保存":"");
 #if M15
+        UpdateActions();
         Text=(Arranged?"DTM   /   クリップ編集中・WAV出力のみ   /   ":"DTM   /   ")+(fault ?? player.Status)+(player.Pending?"   シーク待機中":"");
         foreach(Control row in lanes.Controls)
             foreach(Control child in row.Controls)
@@ -253,7 +255,7 @@ sealed partial class Studio : Form {
             wave.MouseDown+=(o,e)=>Safe(()=>Jump((int)(e.X*(long)length/203)));
             row.Controls.AddRange(new Control[]{name,new Label{Text="音量%",Width=51},gain,
                 new Label{Text="パン",Width=40},pan,mute,solo,wave});
-            ButtonFor(row,"削除",()=>{
+            var remove=ButtonFor(row,"削除",()=>{
 #if M15
                 RequirePlain();
 #endif
@@ -263,12 +265,17 @@ sealed partial class Studio : Form {
 #endif
                 RefreshTracks();
             });
+#if M15
+            remove.Enabled=!Arranged;
+#endif
             lanes.Controls.Add(row);
         }
         UpdateTime();
     }
     protected override bool ProcessCmdKey(ref Message msg,Keys key) {
 #if M15
+        if((key==(Keys.Control|Keys.Z) || key==(Keys.Control|Keys.Y)) && !ClipKeys)
+            return base.ProcessCmdKey(ref msg,key);
         if(key==(Keys.Control|Keys.Z) || key==(Keys.Control|Keys.Y)) {
             Safe(()=>Edit(key==(Keys.Control|Keys.Z)?"undo":"redo"));
             return true;

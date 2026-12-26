@@ -13,16 +13,28 @@ sealed partial class Studio {
     sealed record Choice(Clip Item) {
         public override string ToString() => $"{Item.TrackId}  {Item.Start/48000.0:F3} – {Item.End/48000.0:F3} 秒";
     }
-    void SetupEditor() {
+    Button undo,redo,split,trim,move;
+    FlowLayoutPanel actions;
+    internal bool ClipKeys => ActiveControl is not (ComboBox or NumericUpDown or TextBoxBase);
+    void UpdateActions() {
+        bool ready=!player.Pending && clips.SelectedItem!=null;
+        split.Enabled=trim.Enabled=move.Enabled=ready;
+        undo.Enabled=ready && Arranged;
+        redo.Enabled=ready && model.Audio.RedoCount>0;
+        foreach(Control b in actions.Controls)
+            if(b.Text is "＋ WAV" or "保存" or "別名保存") b.Enabled=!Arranged;
+    }
+    void SetupEditor(FlowLayoutPanel bar) {
+        actions=bar;
         var tools=new FlowLayoutPanel{Dock=DockStyle.Top,Height=48};
         Controls.Add(tools);
         tools.SendToBack();
         tools.Controls.Add(clips);
-        ButtonFor(tools,"位置で分割",()=>Edit("split"));
-        ButtonFor(tools,"左をトリム",()=>Edit("trim"));
-        ButtonFor(tools,"位置に移動",()=>Edit("move"));
-        ButtonFor(tools,"元に戻す",()=>Edit("undo"));
-        ButtonFor(tools,"やり直す",()=>Edit("redo"));
+        split=ButtonFor(tools,"位置で分割",()=>Edit("split"));
+        trim=ButtonFor(tools,"左をトリム",()=>Edit("trim"));
+        move=ButtonFor(tools,"位置に移動",()=>Edit("move"));
+        undo=ButtonFor(tools,"元に戻す",()=>Edit("undo"));
+        redo=ButtonFor(tools,"やり直す",()=>Edit("redo"));
     }
     void RequirePlain() {
         if(Arranged) throw new InvalidOperationException("クリップ編集中はDTM1保存・素材の追加削除ができません。WAV出力か全編集の取り消しを選んでください。");
@@ -39,7 +51,7 @@ sealed partial class Studio {
         if(clips.Items.Count!=0) clips.SelectedIndex=0;
     }
     internal void Edit(string command) {
-        if(clips.SelectedItem is not Choice choice) return;
+        if(player.Pending || clips.SelectedItem is not Choice choice) return;
         Stop();
         var c=choice.Item;
         var timeline=model.Audio;
