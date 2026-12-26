@@ -67,6 +67,23 @@ class SmfReaderTests {
         mem=new MemoryStream();
         for(int i=0;i<=SmfReader.MaxEvents;i++) { byte[] e={0,0xff,1,0};mem.Write(e,0,e.Length); }
         Reject(File(mem.ToArray()),"event count");
+        // Roundtrip maximum legal tempo map, including a point at tick zero.
+        var maxTempos=new TempoPoint[65536];
+        for(int i=0;i<maxTempos.Length;i++) maxTempos[i]=new TempoPoint(i,500000);
+        byte[] maxTempoFile=SmfWriter.Write(new TempoMap(480,48000,maxTempos),new Meter(4,4),new Note[0]);
+        var maxMap=SmfReader.Read(maxTempoFile).Tempo.GetPoints();
+        Check(maxMap.Length==65536 && maxMap[0].Tick==0 && maxMap[65535].Tick==65535,"maximum tempo map roundtrip");
+        mem=new MemoryStream();
+        byte[] tempoAtNextTick={1,0xff,0x51,3,7,161,32};
+        for(int i=0;i<65535;i++) mem.Write(tempoAtNextTick,0,tempoAtNextTick.Length);
+        var maxWithDefault=new MemoryStream();
+        mem.WriteTo(maxWithDefault);
+        byte[] eot={0,0xff,0x2f,0};
+        maxWithDefault.Write(eot,0,eot.Length);
+        Check(SmfReader.Read(File(maxWithDefault.ToArray())).Tempo.GetPoints().Length==65536,"default tempo fits at limit");
+        mem.Write(tempoAtNextTick,0,tempoAtNextTick.Length);
+        mem.Write(eot,0,eot.Length);
+        Reject(File(mem.ToArray()),"default tempo would exceed limit");
         // Exhaustively truncate a valid but small SMF.
         for(int i=0;i<file.Length;i++) { var b=new byte[i]; Array.Copy(file,b,i); Reject(b,"truncation "+i); }
         Console.WriteLine("PASS "+passed+" SMF reader checks");
