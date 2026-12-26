@@ -17,6 +17,9 @@ sealed record RenderSnapshot(long Frames,ImmutableArray<Region> Regions,Immutabl
 
 // Only the editor mutates the timeline. Freeze source bytes once per session.
 sealed class ProjectModel {
+    public const int PlaybackLimit=Mix.Limit/2;
+    public static int PlaybackFrames(long frames) =>
+        frames is >=0 and <=PlaybackLimit ? (int)frames : throw new InvalidDataException("Playback timeline too long");
     public readonly Timeline Audio=new(48000);
     public readonly TempoMap Tempo;
     public readonly List<Note> Notes=new();

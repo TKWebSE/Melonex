@@ -9,7 +9,7 @@ sealed partial class Studio {
     readonly ComboBox clips=new(){Width=258,DropDownStyle=ComboBoxStyle.DropDownList};
     ProjectModel model;
     bool Arranged => model?.Edited==true;
-    const long UiLimit=Mix.Limit/2;
+    const long UiLimit=ProjectModel.PlaybackLimit;
     sealed record Choice(Clip Item) {
         public override string ToString() => $"{Item.TrackId}  {Item.Start/48000.0:F3} – {Item.End/48000.0:F3} 秒";
     }

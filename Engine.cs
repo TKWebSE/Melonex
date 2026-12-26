@@ -52,10 +52,7 @@ sealed class Mix : List<Track> {
     public int Frames {
         get {
 #if M15
-            if(Plan!=null) {
-                if(Plan.Frames>Limit/2) throw new InvalidDataException("Playback timeline too long");
-                return checked((int)Plan.Frames);
-            }
+            if(Plan!=null) return ProjectModel.PlaybackFrames(Plan.Frames);
 #endif
             int n=0; foreach(var t in this) n=Math.Max(n,t.Frames); return n; }
     }

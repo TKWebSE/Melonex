@@ -33,7 +33,7 @@ sealed class Blocks : ISampleProvider {
     public WaveFormat WaveFormat { get; }=WaveFormat.CreateIeeeFloatWaveFormat(48000,2);
     public Blocks(Mix mix,int start) {
         arrangement=mix.Plan ?? new ProjectModel(mix).Compile();
-        length=checked((int)arrangement.Frames);
+        length=ProjectModel.PlaybackFrames(arrangement.Frames);
         if(start<0 || start>=length) throw new InvalidDataException("出力する音声がありません。");
         cursor=start;
         request=applied=start;

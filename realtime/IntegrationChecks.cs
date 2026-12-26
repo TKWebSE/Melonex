@@ -19,6 +19,16 @@ static class IntegrationChecks {
         throw new Exception("accepted invalid reference");
     }
     public static void Run() {
+        var boundary=Signal();
+        var edge=new ProjectModel(boundary);
+        edge.Audio.Move("C1","T1",Mix.Limit/2-480);
+        boundary.Plan=edge.Compile();
+        Check(boundary.Frames==Mix.Limit/2,"inclusive limit");
+        new Blocks(boundary,boundary.Frames-1).Read(new float[2]);
+        edge.Audio.Move("C1","T1",Mix.Limit/2-479);
+        boundary.Plan=edge.Compile();
+        Invalid(()=>new Blocks(boundary,0));
+        Invalid(()=>{ _=boundary.Frames; });
         var source=Signal();
         var project=new ProjectModel(source,new TempoMap(480,48000,
             new[]{new TempoPoint(0,500000),new TempoPoint(480,1000000)}));
