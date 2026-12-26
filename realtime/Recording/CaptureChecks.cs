@@ -1,5 +1,7 @@
 using System;
 using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Linq;
 using System.Windows.Forms;
 using NAudio.Wave;
@@ -13,6 +15,81 @@ static class CaptureChecks {
         try { action(); }
         catch(IOException e) when(e.Message.Contains(message)) { return; }
         throw new Exception("Expected failure: "+message);
+    }
+    static void StopFailures(string dir,byte[] pcm) {
+        foreach(string mode in new[]{"missing","stop","dispose","hung"}) {
+            var guard=new CaptureGuard();
+            var mock=new MockCapture();
+            var signal=new TaskCompletionSource();
+            using var running=new ManualResetEventSlim();
+            using var release=new ManualResetEventSlim();
+            Task producer=null;
+            void Race() {
+                producer=Task.Factory.StartNew(()=>{
+                    while(!release.IsSet) {
+                        mock.Feed(pcm[..4]);
+                        running.Set();
+                        Thread.Sleep(1);
+                    }
+                },TaskCreationOptions.LongRunning);
+                Check(running.Wait(1000),"producer active");
+                throw new IOException(mode);
+            }
+            mock.OnStop=()=>{
+                if(mode=="missing") WindowsInput.RequireNotification(signal.Task,40);
+                if(mode=="hung") signal.Task.Wait(5000);
+                if(mode=="stop") Race();
+            };
+            mock.OnDispose=()=>{
+                if(mode=="dispose") Race();
+                if(mode=="stop") throw new IOException("must not dispose");
+            };
+            var s=new Session(mock,dir,2,0,50000,guard:guard,timeout:mode=="hung"?100:2000);
+            mock.Feed(pcm);
+            try {
+                var elapsed=System.Diagnostics.Stopwatch.StartNew();
+                Reject(()=>s.Finish(),"入力停止未確認");
+                Check(elapsed.ElapsedMilliseconds<3000 && guard.Blocked && !mock.Disposed,"bounded isolation "+mode);
+                long frames=s.Frames;
+                mock.Feed(pcm);
+                Check(s.Frames==frames && !File.Exists(s.PathName),"late input rejected");
+                Reject(()=>new Session(new MockCapture(),dir,2,0,1,guard:guard),"入力停止未確認");
+            } finally {
+                release.Set();
+                producer?.Wait();
+                signal.TrySetResult();
+            }
+            if(mode=="hung") Check(SpinWait.SpinUntil(()=>mock.Disposed,2000),"late stop cleanup");
+        }
+        var gate=new CaptureGuard();
+        var input=new MockCapture { OnStop=()=>throw new IOException("stop") };
+        var mix=new Mix();
+        var model=new ProjectModel(mix);
+        using var dialog=new InputDialog(mix,model,0,input,dir,gate);
+        dialog.Show();
+        dialog.Devices.SelectedIndex=0;
+        dialog.Arm.Checked=true;
+        dialog.StartButton.PerformClick();
+        void Pump(Func<bool> ready) {
+            var elapsed=System.Diagnostics.Stopwatch.StartNew();
+            while(!ready() && elapsed.ElapsedMilliseconds<5000) {
+                Application.DoEvents();
+                Thread.Sleep(5);
+            }
+            Check(ready(),"GUI stop timeout");
+        }
+        Pump(()=>dialog.StopButton.Enabled);
+        input.Feed(pcm);
+        dialog.StopButton.PerformClick();
+        Pump(()=>dialog.status.Text.Contains("入力停止未確認"));
+        Check(!dialog.Arm.Enabled && !dialog.StartButton.Enabled && dialog.Audio==null,"blocked UI");
+        dialog.Close();
+        Check(!dialog.Visible,"safe exit");
+        using var reopened=new InputDialog(mix,model,0,new MockCapture(),dir,gate);
+        reopened.Show();
+        Check(!reopened.Arm.Enabled && !reopened.StartButton.Enabled,"reopen isolation");
+        reopened.Close();
+        Console.WriteLine("PASS bounded stop, missing notification, live producer, late callbacks and UI quarantine");
     }
     public static void Run() {
         var folder=Directory.CreateTempSubdirectory("dtm-input-");
@@ -40,6 +117,7 @@ static class CaptureChecks {
                 else Check(!File.Exists(s.PathName),"no invalid publication");
             }
             Check(folder.GetFiles("*.tmp").Length==5,"recovery candidates");
+            StopFailures(dir,pcm);
             var gap=new MockCapture();
             var interrupted=new Session(gap,dir,2,0,32);
             gap.Feed(pcm[..4]);

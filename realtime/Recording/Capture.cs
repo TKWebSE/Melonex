@@ -18,15 +18,16 @@ sealed class MockCapture(int channels=2) : ICapture {
     public WaveFormat Format { get; init; }=new(48000,16,channels);
     Action<ReadOnlySpan<byte>,AudioClientBufferFlags> data;
     Action<Exception> disconnect;
-    public Action OnStop;
+    public Action OnStop,OnDispose;
+    public volatile bool Disposed;
     public void Start(Action<ReadOnlySpan<byte>,AudioClientBufferFlags> block,Action<Exception> lost) {
         data=block;
         disconnect=lost;
     }
     public void Feed(byte[] pcm,AudioClientBufferFlags flags=AudioClientBufferFlags.None)=>data(pcm,flags);
     public void Lose()=>disconnect(new IOException("Mock disconnected"));
-    public void Stop() { OnStop?.Invoke(); data=null; disconnect=null; }
-    public void Dispose() {}
+    public void Stop() { OnStop?.Invoke(); }
+    public void Dispose() { OnDispose?.Invoke(); Disposed=true; }
 }
 
 sealed record Endpoint(string Id,string Name) {
@@ -65,14 +66,17 @@ sealed class WindowsInput : ICapture {
                     lost(e.Exception ?? new IOException("入力が停止しました"));
             } finally { finished.TrySetResult(); }
         };
-        input.StartRecording();
         started=true;
+        input.StartRecording();
     }
     public void Stop() {
         if(!started) return;
         stopping=true;
         input.StopRecording();
-        finished.Task.GetAwaiter().GetResult();
+        RequireNotification(finished.Task,4000);
+    }
+    internal static void RequireNotification(Task signal,int milliseconds) {
+        if(!signal.Wait(milliseconds)) throw new TimeoutException("RecordingStopped 未到達");
     }
     public void Dispose() {
         try { input.Dispose(); }

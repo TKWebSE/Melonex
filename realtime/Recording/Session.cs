@@ -1,5 +1,7 @@
 using System;
 using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Linq;
 using Dtm.Editing;
 using NAudio.CoreAudioApi;
@@ -24,7 +26,21 @@ sealed record Recorded(string Path,long Start,Track Track) {
     }
 }
 
+// Root uncertain devices until process exit. Never retry disposal from a second thread.
+sealed class CaptureGuard {
+    public static readonly CaptureGuard Hardware=new();
+    public const string Warning="入力停止未確認。マイクが動作中の可能性があります。録音を無効化しました。"+
+        "Windows でマイクを無効化し、画面を閉じて作業を保存後にアプリを終了してください。"+
+        "マイク表示が残る場合はタスク マネージャーで DTM15 の終了を確認してください。";
+    volatile ICapture isolated;
+    public bool Blocked=>isolated!=null;
+    public void Isolate(ICapture capture)=>isolated=capture;
+}
+
 sealed class Session {
+    readonly CaptureGuard guard;
+    readonly int timeout;
+    int finishing,closed,active;
     readonly ICapture input;
     readonly Take take;
     readonly short[] scratch;
@@ -44,7 +60,10 @@ sealed class Session {
     }
     public static string Folder=>Path.Combine(Environment.GetFolderPath(
         Environment.SpecialFolder.LocalApplicationData),"DTM","Recordings");
-    public Session(ICapture capture,string folder,int channels,long start,long budget,int capacity=65536) {
+    public Session(ICapture capture,string folder,int channels,long start,long budget,int capacity=65536,CaptureGuard guard=null,int timeout=5000) {
+        this.guard=guard ?? CaptureGuard.Hardware;
+        this.timeout=timeout;
+        if(this.guard.Blocked) throw new IOException(CaptureGuard.Warning);
         input=capture;
         try {
             var f=input.Format;
@@ -66,14 +85,21 @@ sealed class Session {
             take=Take.Start(Path.Combine(dir.FullName,Guid.NewGuid().ToString("N")+".wav"),channels,start,capacity);
             input.Start(Receive,e=>fault=e);
         } catch(Exception ex) {
-            try { input.Dispose(); }
-            finally { take?.Stop(true); }
-            throw new IOException(ex.Message+" "+take?.RecoveryPath,ex);
+            fault=ex;
+            Shutdown();
+            if(take!=null) Cancel();
+            throw new IOException((this.guard.Blocked ? CaptureGuard.Warning : "")+ex.Message+" "+take?.RecoveryPath,ex);
         }
     }
     readonly IOException discontinuity=new("入力データの欠落");
     readonly IOException exceeded=new("Limit: 素材容量または時間上限");
     void Receive(ReadOnlySpan<byte> data,AudioClientBufferFlags flags) {
+        Interlocked.Increment(ref active);
+        try {
+            if(Volatile.Read(ref closed)==0) Copy(data,flags);
+        } finally { Interlocked.Decrement(ref active); }
+    }
+    void Copy(ReadOnlySpan<byte> data,AudioClientBufferFlags flags) {
         int count=data.Length;
         if(Frames!=0 && (flags & AudioClientBufferFlags.DataDiscontinuity)!=0) {
             fault=discontinuity;
@@ -89,7 +115,7 @@ sealed class Session {
             fault=exceeded;
             return;
         }
-        for(int pos=0;pos<count;) {
+        for(int pos=0;pos<count && Volatile.Read(ref closed)==0;) {
             int size=Math.Min(count-pos,scratch.Length*2);
             if((flags & AudioClientBufferFlags.Silent)!=0) Array.Clear(scratch,0,size/2);
             else data.Slice(pos,size).CopyTo(MemoryMarshal.AsBytes(scratch.AsSpan()));
@@ -97,15 +123,46 @@ sealed class Session {
             pos+=size;
         }
     }
-    // Called once, off the UI thread, after capture starts.
+    // Only this owner may dispose, and only after a successful stop and callback fence.
+    // A blocked native call must not keep the editor waiting indefinitely.
+    void Shutdown() {
+        var completion=Task.Factory.StartNew(()=>{
+            try {
+                input.Stop();
+                Interlocked.Exchange(ref closed,1);
+                if(Volatile.Read(ref active)!=0) throw new IOException("入力コールバック未完了");
+                input.Dispose();
+                return (Exception)null;
+            } catch(Exception e) { return e; }
+        },CancellationToken.None,TaskCreationOptions.LongRunning,TaskScheduler.Default);
+        Exception error=completion.Wait(timeout) ? completion.Result : new TimeoutException("入力終了タイムアウト");
+        if(error==null) return;
+        Interlocked.Exchange(ref closed,1);
+        guard.Isolate(input);
+        fault=error;
+    }
+
+    void Cancel() {
+        // Stop(true) sets cancellation independently of the producer's busy flag.
+        var drain=Task.Run(()=>take.Stop(true));
+        if(!drain.Wait(3000))
+            throw new IOException((guard.Blocked ? CaptureGuard.Warning : "")+
+                "録音破棄処理中。復旧候補の確認先: "+Path.GetDirectoryName(PathName));
+    }
+
     public Recorded Finish() {
-        try { input.Stop(); } catch(Exception e) { fault=e; }
-        try { input.Dispose(); } catch(Exception e) { fault=e; }
-        // No producer callback may overlap the domain's InputLost or final drain.
-        if(fault!=null) take.InputLost();
+        if(Interlocked.Exchange(ref finishing,1)!=0) throw new InvalidOperationException("終了処理済み");
+        Shutdown();
+        if(fault!=null) {
+            Cancel();
+            string recovery=take.State==Phase.Saved ? PathName : take.RecoveryPath;
+            throw new IOException((guard.Blocked ? CaptureGuard.Warning : "")+
+                $"InputLost {fault.Message} {take.Error} {take.IoError?.Message}\n復旧候補: {recovery}");
+        }
         var result=take.Stop();
         if(result!=Result.Saved || fault!=null)
-            throw new IOException($"{result} {fault?.Message} {take.IoError?.Message}\n復旧候補: {take.RecoveryPath}");
+            throw new IOException($"{result} {fault?.Message} {take.IoError?.Message}\n復旧候補: "+
+                (result==Result.Saved ? PathName : take.RecoveryPath));
         try {
             using var r=new BinaryReader(File.OpenRead(PathName));
             var track=Track.Read(r,"録音 "+Path.GetFileNameWithoutExtension(PathName)[..8],Mix.Limit+44);

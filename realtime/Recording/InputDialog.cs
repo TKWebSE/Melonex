@@ -10,7 +10,13 @@ sealed partial class Studio {
         if(player.Pending) throw new InvalidOperationException("シーク終了後に録音してください");
         Stop();
         using var dialog=RecordingDialog?.Invoke(mix,model,frame) ?? new InputDialog(mix,model,frame);
-        if(dialog.ShowDialog(this)!=DialogResult.OK) return;
+        if(dialog.ShowDialog(this)!=DialogResult.OK) {
+            if(CaptureGuard.Hardware.Blocked) {
+                fault="入力停止未確認・録音無効 / Windows のマイクを確認してください";
+                UpdateTime();
+            }
+            return;
+        }
         var audio=dialog.Audio;
         try {
             (mix,model)=audio.Append(mix,model);
@@ -38,13 +44,15 @@ sealed class InputDialog : Form {
     readonly Timer poll=new(){Interval=100};
     readonly Mix mix;
     readonly ProjectModel model;
+    readonly CaptureGuard guard;
     readonly MockCapture mock;
     readonly string folder;
     bool busy;
     Session session;
     public Recorded Audio { get; private set; }
 
-    public InputDialog(Mix mix,ProjectModel model,int frame,MockCapture mock=null,string folder=null) {
+    public InputDialog(Mix mix,ProjectModel model,int frame,MockCapture mock=null,string folder=null,CaptureGuard guard=null) {
+        this.guard=guard ?? CaptureGuard.Hardware;
         this.mix=mix;
         this.model=model;
         this.mock=mock;
@@ -63,7 +71,8 @@ sealed class InputDialog : Form {
         panel.SetFlowBreak(search,true);
         panel.SetFlowBreak(Devices,true);
         panel.SetFlowBreak(StopButton,true);
-        if(mock!=null) {
+        if(this.guard.Blocked) ShowFailure(CaptureGuard.Warning);
+        else if(mock!=null) {
             search.Enabled=false;
             Devices.Items.Add(new Endpoint("mock","合成入力"));
         }
@@ -77,7 +86,7 @@ sealed class InputDialog : Form {
         };
         Devices.SelectedIndexChanged+=(_,_)=>Arm.Checked=false;
         stereo.CheckedChanged+=(_,_)=>Arm.Checked=false;
-        Arm.CheckedChanged+=(_,_)=>StartButton.Enabled=!busy && Arm.Checked && Devices.SelectedIndex>=0;
+        Arm.CheckedChanged+=(_,_)=>StartButton.Enabled=!this.guard.Blocked && !busy && Arm.Checked && Devices.SelectedIndex>=0;
         StartButton.Click+=async (_,_)=>await Begin();
         StopButton.Click+=async (_,_)=>await End();
         FormClosing+=(_,e)=>{ if(busy) e.Cancel=true; };
@@ -87,6 +96,15 @@ sealed class InputDialog : Form {
             else status.Text=$"録音中  {session.Frames} frames  /  {session.Frames/48000.0:F2} 秒";
         };
     }
+    void ShowFailure(string message) {
+        SetBusy(guard.Blocked);
+        busy=false; // Permit exit, but never enable capture controls after quarantine.
+        if(guard.Blocked) {
+            Text="入力停止未確認 / × で戻り、保存して終了";
+            status.ForeColor=Color.DarkRed;
+        }
+        status.Text=message;
+    }
     void SetBusy(bool active) {
         busy=active;
         Arm.Checked=false;
@@ -95,10 +113,11 @@ sealed class InputDialog : Form {
         StartButton.Enabled=StopButton.Enabled=false;
     }
     async Task Begin() {
-        if(busy || !Arm.Checked || Devices.SelectedItem is not Endpoint device) return;
+        if(guard.Blocked || busy || !Arm.Checked || Devices.SelectedItem is not Endpoint device) return;
         int channels=stereo.Checked ? 2 : 1;
         long start=(long)Position.Value;
-        if(mock==null && MessageBox.Show(this,$"{device.Name} から録音しますか？\n{folder}",
+        if(mock==null && MessageBox.Show(this,$"入力: {device.Name}\n{(channels==2 ? "ステレオ" : "モノラル")} / 48 kHz PCM16"+
+            $"\n開始: {start} フレーム ({start/48000.0:F3} 秒)\n成功時に編集履歴をリセットします。\n機器異常時は停止を確認できない場合があります。\n{folder}\n録音しますか？",
             "入力の確認",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)
             return;
         SetBusy(true);
@@ -106,10 +125,10 @@ sealed class InputDialog : Form {
             long budget=Session.Budget(mix,model,start,channels);
             status.Text="入力を準備中…";
             session=await Task.Run(()=>new Session((ICapture)mock ?? new WindowsInput(device.Id,channels),
-                folder,channels,start,budget));
+                folder,channels,start,budget,guard:guard));
             StopButton.Enabled=true;
             poll.Start();
-        } catch(Exception e) { SetBusy(false); status.Text=e.Message; }
+        } catch(Exception e) { ShowFailure(e.Message); }
     }
     async Task End() {
         if(!StopButton.Enabled) return;
@@ -120,6 +139,6 @@ sealed class InputDialog : Form {
             Audio=await Task.Run(session.Finish);
             busy=false;
             DialogResult=DialogResult.OK;
-        } catch(Exception e) { SetBusy(false); status.Text=e.Message; }
+        } catch(Exception e) { ShowFailure(e.Message); }
     }
 }
