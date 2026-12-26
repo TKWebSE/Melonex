@@ -109,3 +109,23 @@
 ## 7. 対象外
 
 初版でのスマホ版、クラウドコラボ、オンラインアカウント、商用音源同梱、AI生成曲機能、商用DAW完全互換は対象外。
+
+## M0 / M1 実証版の使い方
+
+Windows 11 x64、OS 付属 .NET Framework 4.8 系を使用。リポジトリ直下で Windows PowerShell から以下を実行。追加パッケージ、管理者権限、ネット接続は不要。ビルド手順の再現を対象とし、バイナリ一致は保証しない。
+
+```powershell
+.\build.ps1
+.\out\DTM.exe
+```
+
+1. 「＋ WAV」で 48 kHz、16 bit 整数 PCM のモノラルまたはステレオを複数選択。最大16本、PCM合計64 MiB（取込時は最後のファイルのヘッダも含む）。全トラック先頭揃え。
+2. Space で再生・停止。上部スライダーや波形クリックでシーク。音量は百分率、パンは左 -100 〜 右 100 の線形バランス。ソロより消音が優先。加算後に16 bit範囲で飽和するため音量に注意。
+3. Ctrl+S で保存。DTM1 形式は音声とミキサーを内包し、再度開くと先頭から。差し替え時は同じフォルダに旧版の .bak を残す。別名保存で既存の .dtm を指定すると確認後に置換。WAV 出力は全長ステレオ、新しいファイル名のみ。素材、バックアップ、プロジェクトはローカルの作業用フォルダで管理すること。
+4. build.ps1 は合成信号の数値検証、保存復元、異常系、フォームと本体起動をテスト。任意の .\out\Tests.exe device は短い合成音を既定出力へ送って out/preview.png を生成。音量に注意。音の聴取、遅延や長時間安定性の保証は含まない。
+
+### 構成と判断
+
+- Engine.cs が PCM 検証と共通レンダラー、Project.cs が保存、Studio.cs が画面、Player.cs が既定デバイス再生。SoundPlayer へ再生範囲を事前レンダーして渡す。再生位置は時計による推定。再生中の調整で再レンダーの待ちや音切れあり。WASAPI 低遅延処理、44.1 kHz、24 bit、録音、MIDI、VST3、Undo は未実装。
+- Windows 同梱の Microsoft .NET Framework 4.x（Framework64 v4.0.30319 の csc、WinForms、System.Media、System.Drawing）を OS の利用条件下で参照。ランタイム再配布なし。外部ライブラリなし。CI のみ [checkout v4.2.2](https://github.com/actions/checkout/blob/v4.2.2/LICENSE)（MIT、コミット固定）と windows-2022 を使用。
+- [JUCE 8](https://juce.com/get-juce/) は AGPLv3 または条件付きの独自ライセンス、[Tracktion Engine](https://github.com/Tracktion/tracktion_engine#license) は GPL または商用。公開・配布条件や契約の判断を保留し双方とも未採用。[VST3 SDK](https://github.com/steinbergmedia/vst3sdk#license--usage-guidelines) は現行 MIT、商標条件は別。M4 で採用版と表示条件を再確認。C++20/CMake は将来候補。正式ライセンス未決定、署名なし。外部へのバイナリ配布は保留。
