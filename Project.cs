@@ -50,6 +50,9 @@ static class Project {
     }
 
     public static void Save(string path,Mix mix,bool export,bool replace) {
+#if M15
+        if(!export && mix.Plan!=null) throw new InvalidOperationException("DTM1 cannot store clip arrangements");
+#endif
         Check(String.Equals(Path.GetExtension(path),export?".wav":".dtm",StringComparison.OrdinalIgnoreCase));
         string temp=path+"."+Guid.NewGuid()+".tmp";
         using(var stream=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None)) {

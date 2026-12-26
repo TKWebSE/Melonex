@@ -45,9 +45,19 @@ sealed class Track {
 }
 
 sealed class Mix : List<Track> {
+#if M15
+    public RenderSnapshot Plan;
+#endif
     public const int Limit=64*1024*1024;
     public int Frames {
-        get { int n=0; foreach(var t in this) n=Math.Max(n,t.Frames); return n; }
+        get {
+#if M15
+            if(Plan!=null) {
+                if(Plan.Frames>Limit/2) throw new InvalidDataException("Playback timeline too long");
+                return checked((int)Plan.Frames);
+            }
+#endif
+            int n=0; foreach(var t in this) n=Math.Max(n,t.Frames); return n; }
     }
     public void Import(string path) {
         int budget=Limit;

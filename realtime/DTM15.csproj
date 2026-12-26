@@ -11,6 +11,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../Engine.cs;../Studio.cs;../Project.cs" />
+    <Compile Include="../clip-domain/Timeline.cs;../midi-domain/MidiDomain.cs;../midi-domain/SmfReader.cs" />
     <PackageReference Include="NAudio.Wasapi" Version="[3.4.0]" />
   </ItemGroup>
 </Project>
