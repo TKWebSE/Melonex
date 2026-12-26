@@ -129,3 +129,19 @@ Windows 11 x64、OS 付属 .NET Framework 4.8 系を使用。リポジトリ直�
 - Engine.cs が PCM 検証と共通レンダラー、Project.cs が保存、Studio.cs が画面、Player.cs が既定デバイス再生。SoundPlayer へ再生範囲を事前レンダーして渡す。再生位置は時計による推定。再生中の調整で再レンダーの待ちや音切れあり。WASAPI 低遅延処理、44.1 kHz、24 bit、録音、MIDI、VST3、Undo は未実装。
 - Windows 同梱の Microsoft .NET Framework 4.x（Framework64 v4.0.30319 の csc、WinForms、System.Media、System.Drawing）を OS の利用条件下で参照。ランタイム再配布なし。外部ライブラリなし。CI のみ [checkout v4.2.2](https://github.com/actions/checkout/blob/v4.2.2/LICENSE)（MIT、コミット固定）と windows-2022 を使用。
 - [JUCE 8](https://juce.com/get-juce/) は AGPLv3 または条件付きの独自ライセンス、[Tracktion Engine](https://github.com/Tracktion/tracktion_engine#license) は GPL または商用。公開・配布条件や契約の判断を保留し双方とも未採用。[VST3 SDK](https://github.com/steinbergmedia/vst3sdk#license--usage-guidelines) は現行 MIT、商標条件は別。M4 で採用版と表示条件を再確認。C++20/CMake は将来候補。正式ライセンス未決定、署名なし。外部へのバイナリ配布は保留。
+
+## M1.5 実証版（別ビルド）
+
+PR #1 の feature/windows-mixer（8362c12）をベースとする。従来版は引き続きルートの build.ps1。新しい実証版だけが .NET 10 と NAudio を使用する。Windows x64 でリポジトリ直下から以下を実行する。
+
+```powershell
+powershell -NoProfile -File realtime/build.ps1 -InstallSdk
+powershell -NoProfile -File realtime/start.ps1
+```
+
+初回はネット接続が必要。SDK、NuGet キャッシュは out 内に限定。通常の再ビルドでは -InstallSdk を省略。復元済みでオフラインの場合は -Offline を指定。任意の -Device は合成音を既定出力で短く再生する。起動後は「＋ WAV」で 48 kHz 16 bit PCM を選び、再生中に波形やスライダーでシーク、音量・パン・消音・ソロを調整。出力名と状態はタイトルバーに表示される。停止後の再生で既定出力を再取得する。
+
+- [公式SDK一覧](https://dotnetcli.blob.core.windows.net/dotnet/release-metadata/10.0/releases.json) の 10.0.405 win-x64 ZIP と SHA-512 を固定。SDK 自体は同梱しない。NuGet.org だけから locked-mode で復元。realtime/packages.lock.json に contentHash と依存関係を記録。[NAudio.Wasapi 3.4.0](https://www.nuget.org/packages/NAudio.Wasapi/3.4.0)、[NAudio.Core 3.4.0](https://www.nuget.org/packages/NAudio.Core/3.4.0)、[System.Numerics.Tensors 9.0.0](https://www.nuget.org/packages/System.Numerics.Tensors/9.0.0) は各 nuspec で MIT。バイナリ配布時に各著作権・許諾表示の同梱を確認する。本体のライセンスは保留。
+- WASAPI 共有モード、イベント駆動、要求40 ms。実際のバッファ長は機器依存。音声クロックを出力形式から48 kHzに換算し、シーク時の送信済みフレーム数で補正。既にキューにある音は即時消去できない。停止通知、クロック例外、3秒を超える進行停止では次のUI監視時に停止を試みる。
+- UI はミックス設定のスナップショットとシーク位置を公開。再生コールバックはメモリ上のPCMをブロック単位でfloat加算し、飽和処理する。WAV も同じ処理から16 bit化。読込・保存・書出しは音声コールバック外で、従来どおり UI 待ちあり。16本・64 MiB 制限継続。急な設定変更やシークのクリック、GC・ドライバーの遅延は保証外。
+- 通常試験は仮想出力の切断と不在、異なるブロック長の書出し比較、逆位相、飽和、UI操作、8本×256フレーム×11220回のオフライン処理を含む。割り当て測定対象はレンダー呼出し側スレッドのウォームアップ後のループのみ。実時間のドロップアウト試験とは別。物理出音、実機抜線、高DPI、長時間、低遅延同期は未保証。ストリーミング、録音、MIDI、VST3（preview互換性・隔離含む）は後続。

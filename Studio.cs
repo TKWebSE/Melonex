@@ -107,6 +107,14 @@ sealed class Studio : Form {
         timer.Stop(); player.Dispose(); UpdateTime();
     }
     internal void Jump(int target) {
+#if M15
+        if(player.Running) {
+            player.Seek(target);
+            frame=target;
+            UpdateTime();
+            return;
+        }
+#endif
         bool resume=player.Running;
         Stop(); frame=target;
         if(resume && frame<mix.Frames) Toggle();
@@ -120,7 +128,11 @@ sealed class Studio : Form {
     }
     void Changed() {
         dirty=true;
+#if M15
+        if(player.Running) player.Change(mix);
+#else
         if(player.Running) Safe(()=>Jump(Math.Min(player.Position,mix.Frames)));
+#endif
         UpdateTime();
     }
     void UpdateTime() {
@@ -128,6 +140,9 @@ sealed class Studio : Form {
         status.Text=String.Format("   {0}    {1:F2} / {2:F2} 秒     |     {3}   {4}      Space 再生/停止（ボタン・入力欄以外）    Ctrl+S 保存",
             player.Running?"再生中":"停止",frame/48000.0,mix.Frames/48000.0,
             Path.GetFileName(file)??"新規",dirty?"* 未保存":"");
+#if M15
+        Text="DTM 1.5   /   "+player.Status;
+#endif
         lanes.Invalidate(true);
     }
     void RefreshTracks() {
@@ -174,7 +189,15 @@ sealed class Studio : Form {
         return base.ProcessCmdKey(ref msg,key);
     }
     [STAThread] static void Main(string[] args) {
+#if M15
+        ApplicationConfiguration.Initialize();
+        if(args.Length==1 && args[0].StartsWith("--test",StringComparison.Ordinal)) {
+            Checks.Run(args[0]=="--test-device");
+            return;
+        }
+#else
         Application.EnableVisualStyles();
+#endif
         using(var studio=new Studio()) {
             if(args.Length==1 && args[0]=="--smoke")
                 studio.Shown+=(o,e)=>studio.BeginInvoke(new Action(studio.Close));
