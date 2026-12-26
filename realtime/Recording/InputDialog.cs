@@ -1,0 +1,125 @@
+using System;
+using System.Drawing;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using RecordingApp;
+
+sealed partial class Studio {
+    internal Func<Mix,ProjectModel,int,InputDialog> RecordingDialog;
+    void Record() {
+        if(player.Pending) throw new InvalidOperationException("シーク終了後に録音してください");
+        Stop();
+        using var dialog=RecordingDialog?.Invoke(mix,model,frame) ?? new InputDialog(mix,model,frame);
+        if(dialog.ShowDialog(this)!=DialogResult.OK) return;
+        var audio=dialog.Audio;
+        try {
+            (mix,model)=audio.Append(mix,model);
+            file=null;
+            dirty=true;
+            frame=(int)audio.Start;
+            RefreshTracks();
+            foreach(Choice choice in clips.Items)
+                if(choice.Item.TrackId=="T"+mix.Count) { clips.SelectedItem=choice; break; }
+            fault="録音済み・別名で保存してください / "+audio.Path;
+            UpdateTime();
+        } catch(Exception e) { throw new InvalidOperationException("録音 WAV: "+audio.Path,e); }
+    }
+}
+
+sealed class InputDialog : Form {
+    internal readonly ComboBox Devices=new(){DropDownStyle=ComboBoxStyle.DropDownList,Width=420};
+    internal readonly CheckBox Arm=new(){Text="録音アーム",AutoSize=true};
+    internal readonly NumericUpDown Position=new(){Maximum=ProjectModel.PlaybackLimit,Width=160};
+    internal readonly Button StartButton=new(){Text="録音開始",Enabled=false,AutoSize=true};
+    internal readonly Button StopButton=new(){Text="停止して追加",Enabled=false,AutoSize=true};
+    readonly Button search=new(){Text="入力を検索",AutoSize=true};
+    readonly CheckBox stereo=new(){Text="ステレオ",AutoSize=true,Checked=true};
+    internal readonly TextBox status=new(){ReadOnly=true,Multiline=true,ScrollBars=ScrollBars.Vertical,Width=510,Height=100,Text="入力を選択してください。再生・モニターなし。"};
+    readonly Timer poll=new(){Interval=100};
+    readonly Mix mix;
+    readonly ProjectModel model;
+    readonly MockCapture mock;
+    readonly string folder;
+    bool busy;
+    Session session;
+    public Recorded Audio { get; private set; }
+
+    public InputDialog(Mix mix,ProjectModel model,int frame,MockCapture mock=null,string folder=null) {
+        this.mix=mix;
+        this.model=model;
+        this.mock=mock;
+        this.folder=folder ?? Session.Folder;
+        Position.Value=frame;
+        Text="録音  /  48 kHz PCM16";
+        ClientSize=new Size(560,375);
+        Font=new Font("Yu Gothic UI",10);
+        StartPosition=FormStartPosition.CenterParent;
+        var panel=new FlowLayoutPanel { Dock=DockStyle.Fill,Padding=new Padding(12),AutoScroll=true };
+        Controls.Add(panel);
+        panel.Controls.AddRange(new Control[]{search,Devices,stereo,
+            new Label{Text="開始フレーム",AutoSize=true},Position,Arm,
+            new Label{Text="成功時は新規トラックに追加し、編集履歴をリセットします。\n元の WAV を保持します。遅延補償はありません。",Width=510,Height=58},
+            StartButton,StopButton,status});
+        panel.SetFlowBreak(search,true);
+        panel.SetFlowBreak(Devices,true);
+        panel.SetFlowBreak(StopButton,true);
+        if(mock!=null) {
+            search.Enabled=false;
+            Devices.Items.Add(new Endpoint("mock","合成入力"));
+        }
+        search.Click+=(_,_)=>{
+            Arm.Checked=false;
+            Devices.Items.Clear();
+            try {
+                foreach(var d in WindowsInput.List()) Devices.Items.Add(d);
+                status.Text=Devices.Items.Count==0 ? "入力がありません" : "使用する入力を選択してください";
+            } catch(Exception ex) { status.Text=ex.Message; }
+        };
+        Devices.SelectedIndexChanged+=(_,_)=>Arm.Checked=false;
+        stereo.CheckedChanged+=(_,_)=>Arm.Checked=false;
+        Arm.CheckedChanged+=(_,_)=>StartButton.Enabled=!busy && Arm.Checked && Devices.SelectedIndex>=0;
+        StartButton.Click+=async (_,_)=>await Begin();
+        StopButton.Click+=async (_,_)=>await End();
+        FormClosing+=(_,e)=>{ if(busy) e.Cancel=true; };
+        FormClosed+=(_,_)=>poll.Dispose();
+        poll.Tick+=async (_,_)=>{
+            if(session.Failed) await End();
+            else status.Text=$"録音中  {session.Frames} frames  /  {session.Frames/48000.0:F2} 秒";
+        };
+    }
+    void SetBusy(bool active) {
+        busy=active;
+        Arm.Checked=false;
+        Arm.Enabled=Position.Enabled=Devices.Enabled=stereo.Enabled=!active;
+        search.Enabled=!active && mock==null;
+        StartButton.Enabled=StopButton.Enabled=false;
+    }
+    async Task Begin() {
+        if(busy || !Arm.Checked || Devices.SelectedItem is not Endpoint device) return;
+        int channels=stereo.Checked ? 2 : 1;
+        long start=(long)Position.Value;
+        if(mock==null && MessageBox.Show(this,$"{device.Name} から録音しますか？\n{folder}",
+            "入力の確認",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)
+            return;
+        SetBusy(true);
+        try {
+            long budget=Session.Budget(mix,model,start,channels);
+            status.Text="入力を準備中…";
+            session=await Task.Run(()=>new Session((ICapture)mock ?? new WindowsInput(device.Id,channels),
+                folder,channels,start,budget));
+            StopButton.Enabled=true;
+            poll.Start();
+        } catch(Exception e) { SetBusy(false); status.Text=e.Message; }
+    }
+    async Task End() {
+        if(!StopButton.Enabled) return;
+        poll.Stop();
+        StopButton.Enabled=false;
+        status.Text="入力停止と WAV 保存を待っています…";
+        try {
+            Audio=await Task.Run(session.Finish);
+            busy=false;
+            DialogResult=DialogResult.OK;
+        } catch(Exception e) { SetBusy(false); status.Text=e.Message; }
+    }
+}

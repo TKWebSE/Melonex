@@ -271,6 +271,7 @@ static class Checks {
             Ramps();
             IntegrationChecks.Run();
             StorageChecks.Run();
+            CaptureChecks.Run();
             Buffered();
             ConcurrentSeeks();
             Load();

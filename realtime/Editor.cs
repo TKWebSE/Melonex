@@ -30,6 +30,7 @@ sealed partial class Studio {
         Controls.Add(tools);
         tools.SendToBack();
         tools.Controls.Add(clips);
+        ButtonFor(tools,"録音…",Record).Width=72;
         split=ButtonFor(tools,"位置で分割",()=>Edit("split"));
         trim=ButtonFor(tools,"左をトリム",()=>Edit("trim"));
         move=ButtonFor(tools,"位置に移動",()=>Edit("move"));
