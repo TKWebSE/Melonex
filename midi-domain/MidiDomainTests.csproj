@@ -4,7 +4,6 @@
     <TargetFramework>net10.0</TargetFramework>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <StartupObject>MidiDomainTests</StartupObject>
-    <NuGetAudit>false</NuGetAudit>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="MidiDomain.cs;SmfReader.cs;MidiDomainTests.cs;SmfReaderTests.cs" />
