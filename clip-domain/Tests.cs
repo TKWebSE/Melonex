@@ -83,10 +83,54 @@ static class Tests
         Check(p["b"].GainAt(0) == .25 && p["a"].GainAt(11) == .5);
         p.Delete("a");
         Check(p.Length == 10 && p.Undo() && p.Length == 21 && p.Redo());
-        p.Add(new Clip("z", "t", "x", max, max - 2, max - 2, 2));
-        p.Split("z", max - 1, "last");
-        Check(p.Length == max && p["last"].Offset == max - 1 && p["last"].GainAt(max - 1) == 1);
+        var huge = new Clip("z", "t", "x", max, max - 2, max - 2, 2);
+        Check(huge.End == max && huge.GainAt(max - 1) == 1 && huge.GainAt(max) == 0);
+        Reject(() => p.Add(huge));
+        p.Add(new Clip("z", "t", "x", max, p.MaxEnd - 2, max - 2, 2));
+        p.Split("z", p.MaxEnd - 1, "last");
+        Check(p.Length == p.MaxEnd && p["last"].Offset == max - 1 && p["last"].GainAt(p.MaxEnd - 1) == 1);
         Check(p["last"].GainAt(max) == 0 && p["last"].GainAt(long.MinValue) == 0);
+        Check(p.Undo() && p.Redo() && p["last"].Length == 1);
+        Limits();
         Console.WriteLine("PASS {0} checks", count);
+    }
+
+    static void Limits()
+    {
+        var t = new Timeline(44100);
+        Check(t.MaxEnd == 3810240000L);
+        string id = new string('x', Clip.MaxIdLength);
+        string wide = id + "x";
+        t.Add(new Clip(id, id, id, 2, 0, 0, 2));
+        t.SetGain(id, Clip.MaxGain);
+        Check(t[id].GainAt(0) == Clip.MaxGain);
+        for (int i = 1; i <= Timeline.MaxHistory; i++) t.Move(id, id, i);
+        Check(t.EvictedCount == 2 && t.UndoCount == Timeline.MaxHistory);
+        for (int i = Timeline.MaxHistory; i > 0; i--) Check(t.Undo() && t[id].Start == i - 1);
+        Check(!t.Undo() && t.RedoCount == Timeline.MaxHistory);
+        Clip old = t[id];
+        Reject(() => t.SetGain(id, Clip.MaxGain + 0.001));
+        Reject(() => t.SetGain(id, double.MaxValue));
+        Reject(() => t.Move(id, id, t.MaxEnd - 1));
+        Reject(() => t.Move(id, wide, 0));
+        Reject(() => t.Split(id, 1, wide));
+        Reject(() => new Clip("x", "t", wide, 2, 0, 0, 2));
+        Check(t[id] == old && t.UndoCount == 0 && t.EvictedCount == 2);
+        for (int i = 1; i <= Timeline.MaxHistory; i++) Check(t.Redo() && t[id].Start == i);
+        Check(!t.Redo() && t.EvictedCount == 2);
+
+        for (int i = 1; i < Timeline.MaxClips; i++) t.Duplicate(id, i.ToString(), "t", 0);
+        t.SetGain(id, 0);
+        Check(t.Undo());
+        old = t[id];
+        long evicted = t.EvictedCount;
+        Reject(() => t.Split(id, old.Start + 1, "right"));
+        Reject(() => t.Duplicate(id, "extra", "t", 0));
+        Reject(() => t.Add(new Clip("extra", "t", "s", 1, 0, 0, 1)));
+        Check(t[id] == old && t.EvictedCount == evicted && t.Redo() && t[id].Gain == 0);
+        t.Delete("1");
+        t.Split(id, old.Start + 1, "right");
+        Check(t.Undo() && t.Undo() && t["1"].Length == 2);
+        Check(t.Redo() && t.Redo() && t["right"].Offset == 1);
     }
 }

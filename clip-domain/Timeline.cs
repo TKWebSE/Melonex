@@ -5,6 +5,8 @@ namespace Dtm.Editing
 {
     public sealed class Clip
     {
+        public const int MaxIdLength = 128;
+        public const double MaxGain = 16;
         public readonly string Id, TrackId, SourceId;
         public readonly long Start, Offset, Length, SourceLength;
         public readonly double Gain;
@@ -14,6 +16,7 @@ namespace Dtm.Editing
         internal static string Key(string value)
         {
             if (String.IsNullOrWhiteSpace(value)) throw new ArgumentException("Empty ID");
+            if (value.Length > MaxIdLength) throw new ArgumentException("ID too long");
             return value;
         }
 
@@ -59,7 +62,7 @@ namespace Dtm.Editing
         private Clip(Clip original, double gain, long? fadeIn, long fadeOut)
             : this(original, original.Id, original.TrackId, original.Start, original.Offset, original.Length)
         {
-            if (Double.IsNaN(gain) || Double.IsInfinity(gain) || gain < 0)
+            if (Double.IsNaN(gain) || Double.IsInfinity(gain) || gain < 0 || gain > MaxGain)
                 throw new ArgumentOutOfRangeException("gain");
             Gain = gain;
             if (!fadeIn.HasValue) return;
@@ -91,8 +94,20 @@ namespace Dtm.Editing
     {
         public readonly int SampleRate;
         private Dictionary<string, Clip> current = new Dictionary<string, Clip>();
-        private readonly Stack<Dictionary<string, Clip>> undo = new Stack<Dictionary<string, Clip>>();
-        private readonly Stack<Dictionary<string, Clip>> redo = new Stack<Dictionary<string, Clip>>();
+        public const int MaxClips = 4096;
+        public const int MaxHistory = 512;
+        public long MaxEnd { get { return 86400L * SampleRate; } }
+
+        private struct Change
+        {
+            public Clip Before, After, Right;
+        }
+
+        private readonly List<Change> undo = new List<Change>(MaxHistory);
+        private readonly Stack<Change> redo = new Stack<Change>(MaxHistory);
+        public int UndoCount { get { return undo.Count; } }
+        public int RedoCount { get { return redo.Count; } }
+        public long EvictedCount { get; private set; }
 
         public Timeline(int sampleRate)
         {
@@ -119,12 +134,37 @@ namespace Dtm.Editing
         public Clip this[string id] { get { return current[Clip.Key(id)]; } }
         public IEnumerable<Clip> Clips { get { return current.Values; } }
 
-        private void Edit(Action<Dictionary<string, Clip>> change)
+        private void Apply(Change change, bool reverse)
         {
+            Clip remove = reverse ? change.After : change.Before;
+            Clip insert = reverse ? change.Before : change.After;
+            if (insert != null && insert.End > MaxEnd)
+                throw new ArgumentOutOfRangeException("end");
+
+            // Never publish a partial split, even on duplicate IDs.
             var next = new Dictionary<string, Clip>(current);
-            change(next);
-            undo.Push(current);
+            if (remove != null) next.Remove(remove.Id);
+            if (insert != null) next.Add(insert.Id, insert);
+            if (change.Right != null)
+            {
+                if (reverse) next.Remove(change.Right.Id);
+                else next.Add(change.Right.Id, change.Right);
+            }
+            if (next.Count > MaxClips) throw new ArgumentException("Clip limit exceeded");
             current = next;
+        }
+
+        private void Edit(Clip before, Clip after, Clip right = null)
+        {
+            var change = new Change { Before = before, After = after, Right = right };
+            Apply(change, false);
+            // Preallocated containers allow history updates without allocation.
+            if (undo.Count == MaxHistory)
+            {
+                undo.RemoveAt(0);
+                if (EvictedCount < long.MaxValue) EvictedCount++;
+            }
+            undo.Add(change);
             redo.Clear();
         }
 
@@ -134,17 +174,17 @@ namespace Dtm.Editing
             foreach (Clip other in current.Values)
                 if (other.SourceId == clip.SourceId && other.SourceLength != clip.SourceLength)
                     throw new ArgumentException("Inconsistent source length");
-            Edit(next => next.Add(clip.Id, clip));
+            Edit(null, clip);
         }
 
         public void Delete(string id)
         {
-            Edit(next => { if (!next.Remove(Clip.Key(id))) throw new KeyNotFoundException(); });
+            Edit(this[id], null);
         }
 
         public void Move(string id, string track, long start)
         {
-            Edit(next => next[id] = this[id].Place(id, track, start));
+            Edit(this[id], this[id].Place(id, track, start));
         }
 
         public void Duplicate(string id, string copyId, string track, long start)
@@ -154,37 +194,42 @@ namespace Dtm.Editing
 
         public void Trim(string id, long begin, long end)
         {
-            Edit(next => next[id] = this[id].Slice(id, begin, end));
+            Edit(this[id], this[id].Slice(id, begin, end));
         }
 
         public void Split(string id, long frame, string rightId)
         {
             Clip clip = this[id];
-            Edit(next => {
-                next[id] = clip.Slice(id, clip.Start, frame);
-                next.Add(rightId, clip.Slice(rightId, frame, clip.End));
-            });
+            Edit(clip, clip.Slice(id, clip.Start, frame), clip.Slice(rightId, frame, clip.End));
         }
 
         public void SetGain(string id, double gain)
         {
-            Edit(next => next[id] = this[id].WithGain(gain));
+            Edit(this[id], this[id].WithGain(gain));
         }
 
         public void SetFades(string id, long input, long output)
         {
-            Edit(next => next[id] = this[id].WithFades(input, output));
+            Edit(this[id], this[id].WithFades(input, output));
         }
 
-        private bool Restore(Stack<Dictionary<string, Clip>> from, Stack<Dictionary<string, Clip>> to)
+        public bool Undo()
         {
-            if (from.Count == 0) return false;
-            to.Push(current);
-            current = from.Pop();
+            if (undo.Count == 0) return false;
+            int last = undo.Count - 1;
+            Change change = undo[last];
+            Apply(change, true);
+            redo.Push(change);
+            undo.RemoveAt(last);
             return true;
         }
 
-        public bool Undo() { return Restore(undo, redo); }
-        public bool Redo() { return Restore(redo, undo); }
+        public bool Redo()
+        {
+            if (redo.Count == 0) return false;
+            Apply(redo.Peek(), false);
+            undo.Add(redo.Pop());
+            return true;
+        }
     }
 }
