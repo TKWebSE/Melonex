@@ -1,0 +1,194 @@
+using System;
+using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Linq;
+using System.Windows.Forms;
+using NAudio.Wave;
+using RecordingApp;
+
+static class CaptureChecks {
+    static void Check(bool ok,string name) {
+        if(!ok) throw new Exception("Recording: "+name);
+    }
+    static void Reject(Action action,string message) {
+        try { action(); }
+        catch(IOException e) when(e.Message.Contains(message)) { return; }
+        throw new Exception("Expected failure: "+message);
+    }
+    static void StopFailures(string dir,byte[] pcm) {
+        foreach(string mode in new[]{"missing","stop","dispose","hung"}) {
+            var guard=new CaptureGuard();
+            var mock=new MockCapture();
+            var signal=new TaskCompletionSource();
+            using var running=new ManualResetEventSlim();
+            using var release=new ManualResetEventSlim();
+            Task producer=null;
+            void Race() {
+                producer=Task.Factory.StartNew(()=>{
+                    while(!release.IsSet) {
+                        mock.Feed(pcm[..4]);
+                        running.Set();
+                        Thread.Sleep(1);
+                    }
+                },TaskCreationOptions.LongRunning);
+                Check(running.Wait(1000),"producer active");
+                throw new IOException(mode);
+            }
+            mock.OnStop=()=>{
+                if(mode=="missing") WindowsInput.RequireNotification(signal.Task,40);
+                if(mode=="hung") signal.Task.Wait(5000);
+                if(mode=="stop") Race();
+            };
+            mock.OnDispose=()=>{
+                if(mode=="dispose") Race();
+                if(mode=="stop") throw new IOException("must not dispose");
+            };
+            var s=new Session(mock,dir,2,0,50000,guard:guard,timeout:mode=="hung"?100:2000);
+            mock.Feed(pcm);
+            try {
+                var elapsed=System.Diagnostics.Stopwatch.StartNew();
+                Reject(()=>s.Finish(),"入力停止未確認");
+                Check(elapsed.ElapsedMilliseconds<3000 && guard.Blocked && !mock.Disposed,"bounded isolation "+mode);
+                long frames=s.Frames;
+                mock.Feed(pcm);
+                Check(s.Frames==frames && !File.Exists(s.PathName),"late input rejected");
+                Reject(()=>new Session(new MockCapture(),dir,2,0,1,guard:guard),"入力停止未確認");
+            } finally {
+                release.Set();
+                producer?.Wait();
+                signal.TrySetResult();
+            }
+            if(mode=="hung") Check(SpinWait.SpinUntil(()=>mock.Disposed,2000),"late stop cleanup");
+        }
+        var gate=new CaptureGuard();
+        var input=new MockCapture { OnStop=()=>throw new IOException("stop") };
+        var mix=new Mix();
+        var model=new ProjectModel(mix);
+        using var dialog=new InputDialog(mix,model,0,input,dir,gate);
+        dialog.Show();
+        dialog.Devices.SelectedIndex=0;
+        dialog.Arm.Checked=true;
+        dialog.StartButton.PerformClick();
+        void Pump(Func<bool> ready) {
+            var elapsed=System.Diagnostics.Stopwatch.StartNew();
+            while(!ready() && elapsed.ElapsedMilliseconds<5000) {
+                Application.DoEvents();
+                Thread.Sleep(5);
+            }
+            Check(ready(),"GUI stop timeout");
+        }
+        Pump(()=>dialog.StopButton.Enabled);
+        input.Feed(pcm);
+        dialog.StopButton.PerformClick();
+        Pump(()=>dialog.status.Text.Contains("入力停止未確認"));
+        Check(!dialog.Arm.Enabled && !dialog.StartButton.Enabled && dialog.Audio==null,"blocked UI");
+        dialog.Close();
+        Check(!dialog.Visible,"safe exit");
+        using var reopened=new InputDialog(mix,model,0,new MockCapture(),dir,gate);
+        reopened.Show();
+        Check(!reopened.Arm.Enabled && !reopened.StartButton.Enabled,"reopen isolation");
+        reopened.Close();
+        Console.WriteLine("PASS bounded stop, missing notification, live producer, late callbacks and UI quarantine");
+    }
+    public static void Run() {
+        var folder=Directory.CreateTempSubdirectory("dtm-input-");
+        try {
+            string dir=folder.FullName;
+            var pcm=new byte[4*5000];
+            for(int i=0;i<5000;i++) {
+                BitConverter.TryWriteBytes(pcm.AsSpan(i*4),(short)i);
+                BitConverter.TryWriteBytes(pcm.AsSpan(i*4+2),(short)(-i-1));
+            }
+            Reject(()=>new Session(new MockCapture{Format=new WaveFormat(44100,16,2)},dir,2,0,10),"PCM16");
+            foreach(string reason in new[]{"InputLost","Full","Io","Limit","Invalid","Empty"}) {
+                var input=new MockCapture();
+                var s=new Session(input,dir,2,1,reason=="Limit"?1:6000,reason=="Full"?2:65536);
+                if(reason!="Empty") input.Feed(pcm[..4]);
+                switch(reason) {
+                    case "InputLost": input.Lose(); break;
+                    case "Full": input.Feed(pcm); break;
+                    case "Io": File.WriteAllText(s.PathName,"existing"); break;
+                    case "Limit": input.Feed(pcm); break;
+                    case "Invalid": input.Feed(new byte[3]); break;
+                }
+                Reject(()=>s.Finish(),reason);
+                if(reason=="Io") Check(File.ReadAllText(s.PathName)=="existing","no overwrite");
+                else Check(!File.Exists(s.PathName),"no invalid publication");
+            }
+            Check(folder.GetFiles("*.tmp").Length==5,"recovery candidates");
+            StopFailures(dir,pcm);
+            var gap=new MockCapture();
+            var interrupted=new Session(gap,dir,2,0,32);
+            gap.Feed(pcm[..4]);
+            gap.Feed(pcm[..4],NAudio.CoreAudioApi.AudioClientBufferFlags.DataDiscontinuity);
+            Reject(()=>interrupted.Finish(),"InputLost");
+            var zeros=new MockCapture();
+            var silent=new Session(zeros,dir,2,0,32);
+            zeros.Feed(pcm[..4],NAudio.CoreAudioApi.AudioClientBufferFlags.Silent);
+            Check(silent.Finish().Track.Audio.All(x=>x==0),"silent packet");
+            var mono=new MockCapture(1);
+            var session=new Session(mono,dir,1,55,10000);
+            mono.Feed(pcm);
+            var result=session.Finish();
+            Check(result.Track.Frames==10000 && result.Track.Audio.SequenceEqual(pcm),"mono");
+            Check(File.ReadAllBytes(result.Path).Skip(44).SequenceEqual(pcm),"WAV");
+            var mix=new Mix{result.Track};
+            var model=new ProjectModel(mix);
+            model.Audio.Split("C1",5,"split");
+            model.Audio.Move("split","T1",100);
+            Check(Session.Budget(mix,model,ProjectModel.PlaybackLimit-1,2)==1,"frame limit");
+            var path=Path.Combine(dir,"source.dtm2");
+            Dtm2.Save(path,mix,model,false);
+            var before=File.ReadAllBytes(path);
+            using var ui=new Studio();
+            ui.OpenFile(path);
+            ui.Show();
+            Application.DoEvents();
+            var mock=new MockCapture();
+            byte[] tail={0,128,255,127};
+            mock.OnStop=()=>mock.Feed(tail);
+            ui.RecordingDialog=(m,p,start)=>{
+                var d=new InputDialog(m,p,start,mock,dir);
+                d.Shown+=async (_,_)=>{
+                    try {
+                        Check(!d.StartButton.Enabled && !d.StopButton.Enabled,"disarmed");
+                        d.Devices.SelectedIndex=0;
+                        d.Position.Value=77;
+                        d.Arm.Checked=true;
+                        d.StartButton.PerformClick();
+                        for(int i=0;i<500 && !d.StopButton.Enabled;i++)
+                            await System.Threading.Tasks.Task.Delay(10);
+                        Check(d.StopButton.Enabled && !d.Arm.Enabled,"start "+d.status.Text);
+                        mock.Feed(pcm);
+                        d.StopButton.PerformClick();
+                        for(int i=0;i<500 && !d.IsDisposed && d.Visible;i++)
+                            await System.Threading.Tasks.Task.Delay(10);
+                        if(!d.IsDisposed && d.Visible) throw new Exception(d.status.Text);
+                    } catch(Exception e) { Console.Error.WriteLine(e); Environment.Exit(1); }
+                };
+                return d;
+            };
+            var record=ui.Controls.OfType<FlowLayoutPanel>().SelectMany(p=>p.Controls.OfType<Button>())
+                .Single(b=>b.Text=="録音…");
+            Check(record.Visible && record.Bottom<=record.Parent.Height,"record layout");
+            record.PerformClick();
+            Check(ui.mix.Count==2 && ui.mix[1].Frames==5001,"stop drain");
+            Check(ui.mix[1].Audio.SequenceEqual(pcm.Concat(tail)),"stereo order");
+            string target=Path.Combine(dir,"new.dtm2");
+            ui.PickProjectPath=()=>target;
+            Check(ui.Save(false,false),"save as");
+            var after=Dtm2.Load(target);
+            Check(after.Model.Audio["split"].Start==100 && after.Model.Asset(0).Data.SequenceEqual(pcm),"old edits");
+            var region=after.Model.Compile().Regions.Single(r=>r.Track==1);
+            Check(region.Clip.Start==77 && region.Clip.Length==5001 && region.Source.Sample(5000,1)==32767,"reopen");
+            using(var locked=File.Open(target,FileMode.Open,FileAccess.Read,FileShare.None))
+                Reject(()=>Dtm2.Save(target,after.Mix,after.Model,true),"");
+            Check(Dtm2.Load(target).Mix.Count==2 && File.ReadAllBytes(path).SequenceEqual(before),"locked save");
+            ui.OpenFile(target);
+            Check(ui.mix.Count==2,"GUI reopen");
+            ui.Close();
+            Console.WriteLine("PASS recording mock GUI, stereo, mono, drain, failures, WAV and DTM2 reopen");
+        } finally { folder.Delete(true); }
+    }
+}
