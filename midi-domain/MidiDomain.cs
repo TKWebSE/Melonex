@@ -25,7 +25,7 @@ namespace Dtm.MidiDomain {
             Tick = tick; MicrosecondsPerQuarter = microsecondsPerQuarter;
         }
         public static TempoPoint FromBpm(int tick, decimal bpm) {
-            if (bpm <= 0) throw new ArgumentOutOfRangeException("bpm");
+            if (bpm < 3m || bpm > 120000000m) throw new ArgumentOutOfRangeException("bpm");
             decimal us = decimal.Round(60000000m / bpm, 0, MidpointRounding.AwayFromZero);
             if (us < 1 || us > 0xffffff) throw new ArgumentOutOfRangeException("bpm");
             return new TempoPoint(tick, (int)us);
