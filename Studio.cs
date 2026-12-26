@@ -21,7 +21,7 @@ sealed class Studio : Form {
         ClientSize=new Size(990,540); MinimumSize=new Size(920,400);
         var bar=new FlowLayoutPanel{Dock=DockStyle.Top,Height=54};
         Controls.AddRange(new Control[]{lanes,seek,status,bar});
-        ButtonFor(bar,"新規",()=>{ if(Discard()) ResetMix(new Mix(),null); });
+        ButtonFor(bar,"新規",()=>{ if(CanLeave()) ResetMix(new Mix(),null); });
         ButtonFor(bar,"開く",Open);
         ButtonFor(bar,"＋ WAV",Import);
         ButtonFor(bar,"保存",()=>Save(false,false));
@@ -30,19 +30,23 @@ sealed class Studio : Form {
         ButtonFor(bar,"先頭",()=>Jump(0));
         ButtonFor(bar,"再生 / 停止",Toggle);
         seek.Scroll+=(o,e)=>Safe(()=>Jump(seek.Value));
-        timer.Tick+=(o,e)=>{
+        timer.Tick+=(o,e)=>Safe(()=>{
             frame=Math.Min(player.Position,mix.Frames);
             if(frame>=mix.Frames) Stop();
             UpdateTime();
-        };
-        FormClosing+=(o,e)=>{ Stop(); e.Cancel=!Discard(); };
+        });
+        FormClosing+=(o,e)=>{ e.Cancel=true; Safe(()=>{ Stop(); e.Cancel=!CanLeave(); }); };
         FormClosed+=(o,e)=>timer.Dispose();
         RefreshTracks();
     }
     void Safe(Action a) {
         try { a(); } catch(Exception ex) {
-            Stop();
-            MessageBox.Show(this,"操作に失敗しました。PCM 16 bit / 48 kHz、最大16本、合計64 MiB。出力には新しい名前を指定してください。\n"+ex.Message,"DTM");
+            try { Stop(); } catch(Exception cleanup) { ex=new AggregateException(ex,cleanup); }
+            string reason=ex is UnauthorizedAccessException ? "書き込み・読み取り権限を確認してください。" :
+                ex is InvalidDataException || ex is EndOfStreamException ? "データ形式や長さを確認してください。WAV は 48 kHz・16 bit PCM のみ対応です。" :
+                ex is IOException ? "ファイルの競合、空き容量、使用状況を確認してください。" :
+                "操作に失敗しました。";
+            MessageBox.Show(this,reason+"\n"+ex.Message,"DTM",MessageBoxButtons.OK,MessageBoxIcon.Error);
         }
     }
     void ButtonFor(Control panel,string text,Action action) {
@@ -52,9 +56,14 @@ sealed class Studio : Form {
         b.Click+=(o,e)=>Safe(action);
         panel.Controls.Add(b);
     }
-    bool Discard() {
-        return !dirty || MessageBox.Show(this,"未保存の変更を破棄しますか？","DTM",MessageBoxButtons.YesNo,
-            MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)==DialogResult.Yes;
+    internal static bool ResolveChanges(DialogResult choice,Func<bool> save) {
+        return choice==DialogResult.No || (choice==DialogResult.Yes && save());
+    }
+    bool CanLeave() {
+        if(!dirty) return true;
+        var choice=MessageBox.Show(this,"変更を保存しますか？\n「いいえ」で変更を破棄します。","DTM",
+            MessageBoxButtons.YesNoCancel,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button3);
+        return ResolveChanges(choice,()=>Save(false,false));
     }
     internal void ResetMix(Mix next,string path) {
         Stop(); mix=next; file=path; frame=0; dirty=false; RefreshTracks();
@@ -62,7 +71,7 @@ sealed class Studio : Form {
     void Open() {
         Stop();
         using(var d=new OpenFileDialog{Filter="DTM|*.dtm"}) {
-            if(d.ShowDialog(this)==DialogResult.OK && Discard()) ResetMix(Project.Load(d.FileName),d.FileName);
+            if(d.ShowDialog(this)==DialogResult.OK && CanLeave()) ResetMix(Project.Load(d.FileName),d.FileName);
         }
     }
     void Import() {
@@ -74,18 +83,24 @@ sealed class Studio : Form {
             mix=next; dirty=true; RefreshTracks();
         }
     }
-    void Save(bool export,bool choose) {
+    internal bool Save(bool export,bool choose) {
+        if(!export && !choose && !dirty && file!=null && File.Exists(file)) return true;
         Stop();
         string path=file;
         if(choose || path==null) {
-            using(var d=new SaveFileDialog{Filter=export?"WAV|*.wav":"DTM|*.dtm",OverwritePrompt=!export}) {
-                if(d.ShowDialog(this)!=DialogResult.OK) return;
+            using(var d=new SaveFileDialog{Filter=export?"WAV|*.wav":"DTM|*.dtm",OverwritePrompt=false}) {
+                if(d.ShowDialog(this)!=DialogResult.OK) return false;
                 path=d.FileName;
             }
         }
-        Project.Save(path,mix,export,true);
+        bool replace=!export && File.Exists(path);
+        if(replace && MessageBox.Show(this,path+"\n既存のファイルを置き換えますか？","DTM",
+            MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)
+            return false;
+        Project.Save(path,mix,export,replace);
         if(!export) { dirty=false; file=path; }
         UpdateTime();
+        return true;
     }
     void Stop() {
         if(player.Running) frame=Math.Min(mix.Frames,player.Position);
@@ -110,7 +125,7 @@ sealed class Studio : Form {
     }
     void UpdateTime() {
         seek.Value=Math.Min(frame,seek.Maximum);
-        status.Text=String.Format("   {0}    {1:F2} / {2:F2} 秒     |     {3}   {4}      Space 再生/停止    Ctrl+S 保存",
+        status.Text=String.Format("   {0}    {1:F2} / {2:F2} 秒     |     {3}   {4}      Space 再生/停止（ボタン・入力欄以外）    Ctrl+S 保存",
             player.Running?"再生中":"停止",frame/48000.0,mix.Frames/48000.0,
             Path.GetFileName(file)??"新規",dirty?"* 未保存":"");
         lanes.Invalidate(true);
@@ -154,7 +169,7 @@ sealed class Studio : Form {
         UpdateTime();
     }
     protected override bool ProcessCmdKey(ref Message msg,Keys key) {
-        if(key==Keys.Space) { Safe(Toggle); return true; }
+        if(key==Keys.Space && !(ActiveControl is ButtonBase) && !(ActiveControl is NumericUpDown)) { Safe(Toggle); return true; }
         if(key==(Keys.Control|Keys.S)) { Safe(()=>Save(false,false)); return true; }
         return base.ProcessCmdKey(ref msg,key);
     }
@@ -167,4 +182,3 @@ sealed class Studio : Form {
         }
     }
 }
-

@@ -25,7 +25,15 @@ sealed class Player : IDisposable {
     }
     public void Dispose() {
         clock.Reset();
-        if(output!=null) { output.Stop(); output.Dispose(); output=null; }
-        if(data!=null) { data.Dispose(); data=null; }
+        var sound=output;
+        var stream=data;
+        output=null;
+        data=null;
+        try {
+            if(sound!=null) {
+                try { sound.Stop(); }
+                finally { sound.Dispose(); }
+            }
+        } finally { if(stream!=null) stream.Dispose(); }
     }
 }

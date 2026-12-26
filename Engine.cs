@@ -11,29 +11,36 @@ sealed class Track {
 
     public static Track Read(BinaryReader r, string name, int budget) {
         var s = r.BaseStream;
-        if (s.Length > budget || r.ReadUInt32()!=0x46464952 ||
+        if (s.Length>budget) throw new InvalidDataException("WAV が合計64 MiBの上限を超えます。");
+        if ( r.ReadUInt32()!=0x46464952 ||
             r.ReadUInt32()!=s.Length-8 || r.ReadUInt32()!=0x45564157) throw new InvalidDataException();
-        int channels=0;
+        int channels=0, size=0;
+        long offset=0;
         while (s.Position+8<=s.Length) {
             uint id=r.ReadUInt32(), n=r.ReadUInt32();
             long end=s.Position+n+(n%2);
             if (end>s.Length) throw new InvalidDataException();
             if (id==0x20746d66) {
-                if (n<16 || r.ReadUInt16()!=1) throw new InvalidDataException();
+                if (channels!=0 || n<16 || r.ReadUInt16()!=1) throw new InvalidDataException();
                 channels=r.ReadUInt16();
                 if ((channels!=1 && channels!=2) || r.ReadInt32()!=48000 ||
                     r.ReadInt32()!=96000*channels || r.ReadUInt16()!=2*channels ||
                     r.ReadUInt16()!=16) throw new InvalidDataException();
             }
             if (id==0x61746164) {
-                if (channels==0 || n==0 || n%(2*channels)!=0) throw new InvalidDataException();
-                var data=r.ReadBytes((int)n);
-                if (data.Length!=n) throw new EndOfStreamException();
-                return new Track{Name=name,Channels=channels,Audio=data};
+                if (offset!=0 || channels==0 || n==0 || n%(2*channels)!=0) throw new InvalidDataException();
+                offset=s.Position;
+                size=(int)n;
             }
-            s.Position=end;
+            s.Position=end-(n%2);
+            if ((n&1)!=0 && r.ReadByte()!=0)
+                throw new InvalidDataException();
         }
-        throw new InvalidDataException();
+        if (offset==0 || s.Position!=s.Length) throw new InvalidDataException();
+        s.Position=offset;
+        var data=r.ReadBytes(size);
+        if (data.Length!=size) throw new EndOfStreamException();
+        return new Track{Name=name,Channels=channels,Audio=data};
     }
 }
 
@@ -45,14 +52,14 @@ sealed class Mix : List<Track> {
     public void Import(string path) {
         int budget=Limit;
         foreach(var t in this) budget-=t.Audio.Length;
-        if (Count>=16) throw new InvalidDataException();
+        if (Count>=16) throw new InvalidDataException("最大16トラックです。");
         using(var r=new BinaryReader(File.OpenRead(path)))
             Add(Track.Read(r,Path.GetFileName(path),budget));
     }
 
     public void Render(BinaryWriter w,int start) {
         int frames=Frames-start;
-        if (start<0 || frames<=0) throw new InvalidDataException();
+        if (start<0 || frames<=0) throw new InvalidDataException("出力する音声がありません。");
         w.Write(0x46464952); w.Write(36+frames*4); w.Write(0x45564157);
         w.Write(0x20746d66); w.Write(16); w.Write((short)1); w.Write((short)2);
         w.Write(48000); w.Write(192000); w.Write((short)4); w.Write((short)16);

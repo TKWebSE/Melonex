@@ -34,6 +34,21 @@ static class Project {
         }
     }
 
+    static bool SameContents(string path,string temp) {
+        using(var a=File.OpenRead(path))
+        using(var b=File.OpenRead(temp)) {
+            if(a.Length!=b.Length) return false;
+            var left=new byte[65536];
+            var right=new byte[left.Length];
+            int n;
+            while((n=a.Read(left,0,left.Length))>0) {
+                if(b.Read(right,0,n)!=n) return false;
+                for(int i=0;i<n;i++) if(left[i]!=right[i]) return false;
+            }
+            return b.Position==b.Length;
+        }
+    }
+
     public static void Save(string path,Mix mix,bool export,bool replace) {
         Check(String.Equals(Path.GetExtension(path),export?".wav":".dtm",StringComparison.OrdinalIgnoreCase));
         string temp=path+"."+Guid.NewGuid()+".tmp";
@@ -56,9 +71,10 @@ static class Project {
             } catch { stream.Dispose(); File.Delete(temp); throw; }
         }
         try {
-            if(!export && replace && File.Exists(path))
-                File.Replace(temp,path,path+"."+Guid.NewGuid()+".bak");
-            else File.Move(temp,path);
-        } finally { File.Delete(temp); }
+            if(!export && replace) {
+                if(SameContents(path,temp)) File.Delete(temp);
+                else File.Replace(temp,path,path+"."+Guid.NewGuid()+".bak");
+            } else File.Move(temp,path);
+        } catch { File.Delete(temp); throw; }
     }
 }

@@ -17,6 +17,16 @@ class Tests {
         byte[] b=Render(m,0);
         Check(BitConverter.ToInt16(b,44)==l && BitConverter.ToInt16(b,46)==r);
     }
+    static void Tail(byte[] wav,string id,int size,params byte[] payload) {
+        using(var s=new MemoryStream())
+        using(var w=new BinaryWriter(s)) {
+            w.Write(wav); w.Write(System.Text.Encoding.ASCII.GetBytes(id));
+            w.Write(size); w.Write(payload);
+            s.Position=4; w.Write((int)s.Length-8);
+            s.Position=0;
+            Track.Read(new BinaryReader(s),"tail.wav",Mix.Limit);
+        }
+    }
     [STAThread] static int Main(string[] args) {
         try {
             string dir=Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString())).FullName;
@@ -46,6 +56,11 @@ class Tests {
         mix[1].Mute=true; mix[0].Solo=true;
         Project.Save(file,mix,false,true);
         Check(Directory.GetFiles(dir,"*.bak").Length==1);
+        Project.Save(file,mix,false,true);
+        Check(Directory.GetFiles(dir,"*.bak").Length==1);
+        using(File.Open(file,FileMode.Open,FileAccess.ReadWrite,FileShare.None))
+            Reject(()=>Project.Save(file,new Mix(),false,true));
+        Check(Directory.GetFiles(dir,"*.tmp").Length==0);
         var restored=Project.Load(file);
         Check(restored[1].Mute && restored[0].Solo && restored[1].Name==mix[1].Name);
         Sample(restored,500,0);
@@ -56,6 +71,23 @@ class Tests {
         Check(imported.Frames==96000 && new FileInfo(wav).Length==384044);
         Sample(imported,1000,4000);
         var bytes=File.ReadAllBytes(wav);
+        Tail(bytes,"JUNK",1,17,0);
+        Tail(bytes,"LIST",4,73,78,70,79);
+        Reject(()=>Tail(bytes,"JUNK",999));
+        Reject(()=>Tail(bytes,"fmt ",0));
+        Reject(()=>Tail(bytes,"fmt ",16,new byte[16]));
+        Reject(()=>Tail(bytes,"data",4,0,0,0,0));
+        Reject(()=>Tail(bytes,"JUNK",1,17));
+        Reject(()=>Tail(bytes,"JUNK",1,17,1));
+        Reject(()=>Tail(bytes,"JUNK",0,0));
+        Reject(()=>Project.Save(file,new Mix(),false,false));
+        Sample(Project.Load(file),500,0);
+        Check(Directory.GetFiles(dir,"*.tmp").Length==0);
+        Check(!Studio.ResolveChanges(DialogResult.Cancel,()=>true));
+        Check(Studio.ResolveChanges(DialogResult.No,()=>{throw new Exception();}));
+        Check(!Studio.ResolveChanges(DialogResult.Yes,()=>false));
+        Check(Studio.ResolveChanges(DialogResult.Yes,()=>true));
+        Reject(()=>Studio.ResolveChanges(DialogResult.Yes,()=>{throw new IOException();}));
         bytes[22]=3; File.WriteAllBytes(wav,bytes); Reject(()=>imported.Import(wav));
         File.WriteAllBytes(file,new byte[]{1,2}); Reject(()=>Project.Load(file));
         var loud=new Mix{new Track{Name="loud.wav",Channels=1,Gain=200,Audio=new byte[]{255,127,0,128}}};
@@ -70,6 +102,10 @@ class Tests {
         mono[40]=255; File.WriteAllBytes(wav,mono); Reject(()=>single.Import(wav));
         Application.EnableVisualStyles();
         using(var ui=new Studio()) {
+            ui.ResetMix(mix,wav+".dtm");
+            Project.Save(wav+".dtm",mix,false,false);
+            Check(ui.Save(false,false) && ui.Save(false,false));
+            Check(Directory.GetFiles(dir,"*.bak").Length==1);
             ui.ResetMix(mix,null);
             ui.Show(); Application.DoEvents();
             if(device) {
@@ -85,5 +121,3 @@ class Tests {
         }
     }
 }
-
-
