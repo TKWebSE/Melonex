@@ -45,7 +45,20 @@ static class MidiPlaybackChecks {
         combined[0].Solo=true;
         Check(Sample(Export(combined),600)==1000,"audio solo suppresses synth");
         combined[0].Solo=false;
+        var candidate=new Blocks(combined,0);
+        var referencePlayer=new Blocks(combined,0);
+        var left=new float[1400];
+        var right=new float[1400];
+        candidate.Read(left); referencePlayer.Read(right);
+        combined[0].Solo=true;
         combined[0].Gain=201;
+        try { candidate.Publish(combined); throw new Exception("invalid update accepted"); }
+        catch(InvalidDataException) { }
+        candidate.Read(left); referencePlayer.Read(right);
+        Check(left.SequenceEqual(right) && right.Any(x=>x!=0) &&
+            candidate.ActiveVoices==referencePlayer.ActiveVoices &&
+            candidate.Position(1400)==referencePlayer.Position(1400),"rejected update changed playback");
+        combined[0].Solo=false;
         try { new Blocks(combined,0); throw new Exception("gain validation"); }
         catch(InvalidDataException) { }
         var edge=Prepare(new Note(69,127,0,256),new Note(69,127,256,1));
