@@ -25,9 +25,16 @@ sealed class ProjectModel {
         frames is >=0 and <=PlaybackLimit ? (int)frames : throw new InvalidDataException("Playback timeline too long");
     public readonly Timeline Audio=new(48000);
     public TempoMap Tempo { get; private set; }
-    public void ReplaceMidi(TempoMap map,Note[] notes) {
+    public Meter Meter { get; private set; }=new(4,4);
+    public int SkippedMetaEvents { get; private set; }
+    public void ReplaceMidi(TempoMap map,Note[] notes,Meter meter=null,int skipped=0) {
+        meter??=new Meter(4,4);
+        meter.TicksPerBar(map.Ppq);
+        if(skipped<0 || skipped>SmfReader.MaxEvents) throw new InvalidDataException("MIDI meta count");
         if(map.SampleRate!=48000 || notes.Length>65536) throw new InvalidDataException("MIDI 上限を超えています。");
         Tempo=map;
+        Meter=meter;
+        SkippedMetaEvents=skipped;
         Notes.Clear();
         Notes.AddRange(notes);
     }

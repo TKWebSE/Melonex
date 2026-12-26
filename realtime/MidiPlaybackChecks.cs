@@ -99,7 +99,12 @@ static class MidiPlaybackChecks {
         string mid=Path.Combine(dir.FullName,"one.mid"),path=Path.Combine(dir.FullName,"one.dtm2");
         try {
             var tempo=new TempoMap(480,48000,new[]{new TempoPoint(0,500000),new TempoPoint(240,750000)});
-            File.WriteAllBytes(mid,SmfWriter.Write(tempo,new Meter(4,4),new[]{new Note(69,100,0,480,2)}));
+            var smf=SmfWriter.Write(tempo,new Meter(6,8),new[]{new Note(69,100,0,480,2)});
+            // Add one ignored track-name event to the type-0 chunk.
+            byte[] input=[..smf[..22],0,255,3,1,65,..smf[22..]];
+            System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(input.AsSpan(18),input.Length-22);
+            Check(SmfReader.Read(input).SkippedMetaEvents==1,"SMF fixture");
+            File.WriteAllBytes(mid,input);
             var mock=new NullDevice();
             using var player=new Player(()=>mock);
             using var ui=new Studio(player);
@@ -112,7 +117,12 @@ static class MidiPlaybackChecks {
                 Check(button.Enabled && button.Visible && button.Right<=button.Parent.ClientSize.Width,"button");
                 button.PerformClick();
             }
+            void MeterDisplay() {
+                Check(ui.Controls.OfType<FlowLayoutPanel>().SelectMany(p=>p.Controls.OfType<ComboBox>())
+                    .Any(c=>c.Text.Contains("6/8") && c.Text.Contains("メタ 1 件除外")),"meter display");
+            }
             Press("MIDI 読込");
+            MeterDisplay();
             Check(ui.mix.Count==0 && ui.mix.Frames==30480,"UI MIDI-only");
             Press("再生 / 停止");
             var block=new float[514];
@@ -124,6 +134,10 @@ static class MidiPlaybackChecks {
             Press("保存");
             ui.ResetMix(new Mix(),null);
             ui.OpenFile(path);
+            MeterDisplay();
+            var restored=Dtm2.Load(path).Model;
+            Check(restored.Meter.Numerator==6 && restored.Meter.Denominator==8 &&
+                restored.SkippedMetaEvents==1 && restored.Tempo.GetPoints().Length==2,"meter roundtrip");
             Check(ui.mix.Plan.Tempo.Ppq==480 && ui.mix.Plan.Events[0].Channel==2,"metadata");
             Check(wav.SequenceEqual(Export(ui.mix)),"MIDI DTM2");
             var source=new Blocks(ui.mix,0);
@@ -142,6 +156,7 @@ static class MidiPlaybackChecks {
                 ui.SetMidi(tempo,new[]{new Note(69,80,0,100),new Note(69,80,0,100)});
                 throw new Exception("bad import accepted");
             } catch(InvalidDataException) { Check(ReferenceEquals(prior,plain.Plan),"import rollback"); }
+            MeterDisplay();
             ui.ResetMix(new Mix(),null);
             ui.Close();
         } finally { File.Delete(mid); File.Delete(path); dir.Delete(); }

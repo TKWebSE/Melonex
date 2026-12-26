@@ -62,13 +62,55 @@ static class StorageChecks {
                 File.WriteAllBytes(bad,copy);
                 Reject(()=>Dtm2.Load(bad));
             }
-            Broken(a=>a[4]=2);
+            Broken(a=>a[4]=3);
+            Broken(a=>a[52]=3);
+            Broken(a=>BitConverter.GetBytes(-1).CopyTo(a,56));
+            Broken(a=>BitConverter.GetBytes(int.MaxValue).CopyTo(a,60));
             Broken(a=>a[8]^=1,false);
             Broken(a=>BitConverter.GetBytes(int.MaxValue).CopyTo(a,48));
             Broken(a=>BitConverter.GetBytes(long.MaxValue).CopyTo(a,a.Length-8));
             Broken(a=>BitConverter.GetBytes(double.NaN).CopyTo(a,a.Length-40));
             Broken(a=>a[a.AsSpan().IndexOf("素材.wav"u8)]=(byte)'/');
             Broken(a=>a[a.AsSpan().IndexOf(data)]^=1);
+            // Independently encode schema 1, including a valid digest, so a
+            // rejected project cannot pass this test merely due to a bad hash.
+            void Legacy(Note[] notes) {
+                using var memory=new MemoryStream();
+                using var w=new BinaryWriter(memory);
+                w.Write(0x324d5444); w.Write(1); w.Write(new byte[32]);
+                w.Write(48000); w.Write(960); w.Write(1); w.Write(0); w.Write(500000);
+                w.Write(notes.Length);
+                foreach(var note in notes) {
+                    w.Write(note.Pitch); w.Write(note.Velocity); w.Write(note.StartTick);
+                    w.Write(note.Length); w.Write(note.Channel);
+                }
+                w.Write(0); w.Write(0);
+                var bytes=memory.ToArray();
+                SHA256.HashData(bytes.AsSpan(40),bytes.AsSpan(8,32));
+                File.WriteAllBytes(bad,bytes);
+            }
+            var single=new Note(69,90,0,100);
+            Legacy(new[]{single});
+            var legacy=Dtm2.Load(bad);
+            Check(legacy.Model.Meter.Numerator==4 && legacy.Model.Meter.Denominator==4 &&
+                legacy.Model.SkippedMetaEvents==0 && legacy.Mix.Plan.Events.Length==1);
+            using(var editor=new Studio()) {
+                editor.OpenFile(file);
+                editor.Jump(10); editor.Edit("split");
+                var current=editor.mix.Plan;
+                foreach(var invalid in new[]{new[]{single,single},Enumerable.Range(0,65)
+                    .Select(i=>new Note(69,90,i/16,1,i%16)).ToArray()}) {
+                    Legacy(invalid);
+                    var prior=File.ReadAllBytes(bad);
+                    Reject(()=>editor.OpenFile(bad));
+                    Check(ReferenceEquals(current,editor.mix.Plan) && File.ReadAllBytes(bad).SequenceEqual(prior));
+                    var empty=new Mix();
+                    var rejected=new ProjectModel(empty);
+                    rejected.Notes.AddRange(invalid);
+                    Reject(()=>Dtm2.Save(file,empty,rejected,true));
+                    Check(File.ReadAllBytes(file).SequenceEqual(original));
+                }
+            }
             File.WriteAllBytes(bad,original[..^1]);
             Reject(()=>Dtm2.Load(bad));
             using(var ui=new Studio()) {

@@ -18,7 +18,7 @@ sealed partial class Studio {
             Stop();
             if(MessageBox.Show(this,"MIDI ノートをすべて削除しますか？ 元に戻せません。","DTM",
                 MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)==DialogResult.Yes)
-                SetMidi(model.Tempo,Array.Empty<Note>());
+                SetMidi(model.Tempo,Array.Empty<Note>(),model.Meter,model.SkippedMetaEvents);
         });
         strip.Controls.Add(score);
         strip.Controls.Add(new Label{Text="正弦波  /  最大64音",Width=160,Height=36,TextAlign=ContentAlignment.MiddleCenter});
@@ -43,20 +43,22 @@ sealed partial class Studio {
         if(notes.Length==0) throw new InvalidDataException("ノートがありません。");
         if(model.Notes.Count!=0 && MessageBox.Show(this,"現在のMIDIノートとテンポを置換しますか？ 元に戻せません。",
             "DTM",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes) return;
-        SetMidi(smf.Tempo,notes);
+        SetMidi(smf.Tempo,notes,smf.Meter,smf.SkippedMetaEvents);
     }
 
-    internal void SetMidi(TempoMap tempo,Note[] notes) {
+    internal void SetMidi(TempoMap tempo,Note[] notes,Meter meter=null,int skipped=0) {
+        var oldMeter=model.Meter;
+        int oldSkipped=model.SkippedMetaEvents;
         var oldTempo=model.Tempo;
         var oldNotes=model.Notes.ToArray();
         try {
-            model.ReplaceMidi(tempo,notes);
+            model.ReplaceMidi(tempo,notes,meter,skipped);
             var plan=model.Compile();
             ProjectModel.PlaybackFrames(plan.Frames);
             if(!plan.Events.IsEmpty) _=new MidiRenderer(plan,0);
             mix.Plan=model.PlanForMix();
         } catch {
-            model.ReplaceMidi(oldTempo,oldNotes);
+            model.ReplaceMidi(oldTempo,oldNotes,oldMeter,oldSkipped);
             throw;
         }
         dirty=true;
@@ -69,7 +71,8 @@ sealed partial class Studio {
         score.BeginUpdate();
         try {
             score.Items.Clear();
-            score.Items.Add($"MIDI 1   |   {model.Notes.Count} 音   |   PPQ {model.Tempo.Ppq}   |   テンポ {points.Length} 件");
+            score.Items.Add($"{model.Meter.Numerator}/{model.Meter.Denominator}  |  メタ {model.SkippedMetaEvents} 件除外  |  {model.Notes.Count} 音  |  PPQ {model.Tempo.Ppq}");
+            score.Items.Add($"MIDI 1  |  テンポ {points.Length} 件  |  除外したメタ情報の内容は保存されません");
             for(int i=0;i<Math.Min(128,points.Length);i++)
                 score.Items.Add($"Tick {points[i].Tick}   {60000000.0/points[i].MicrosecondsPerQuarter:F2} BPM");
             for(int i=0;i<Math.Min(512,model.Notes.Count);i++) {
