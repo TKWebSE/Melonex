@@ -42,6 +42,7 @@ sealed class Player : IDisposable {
     IOutput device;
     Blocks blocks;
     public Player(Func<IOutput> factory=null) { create=factory ?? (()=>new Wasapi()); }
+    public bool Pending => blocks?.Pending ?? false;
     public bool Running => device!=null;
     public string Status => device?.Status ?? "WASAPI 待機";
     public int Position {

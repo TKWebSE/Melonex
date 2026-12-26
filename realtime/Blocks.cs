@@ -10,21 +10,39 @@ sealed class Blocks : ISampleProvider {
     Lane[] lanes;
     readonly int length;
     int cursor;
-    int requested=-1;
-    long submitted;
-    long origin;
-    int firstFrame;
+    // Single UI producer packs generation and target into one atomic word.
+    // The render thread returns clock anchors through a bounded SPSC queue.
+    readonly record struct Anchor(long Request,long Submitted);
+    readonly Anchor[] anchors=new Anchor[128];
+    int head,tail;
+    long request,applied,submitted;
+    Anchor audible;
+    public bool Pending => audible.Request!=Volatile.Read(ref request);
+
+    const int Ramp=480; // 10 ms
+    const int Blend=240;
+    struct Level {
+        public float Left,Right,L,R;
+        public int Remaining;
+    }
+    readonly Level[] levels;
+    int blendLeft;
+    float lastL,lastR,fromL,fromR;
 
     public WaveFormat WaveFormat { get; }=WaveFormat.CreateIeeeFloatWaveFormat(48000,2);
     public Blocks(Mix mix,int start) {
         length=mix.Frames;
         if(start<0 || start>=length) throw new InvalidDataException("出力する音声がありません。");
         cursor=start;
-        origin=start;
-        firstFrame=start;
+        request=applied=start;
+        audible=new Anchor(start,0);
         Publish(mix);
+        levels=new Level[lanes.Length];
+        for(int i=0;i<lanes.Length;i++)
+            levels[i]=new Level{Left=lanes[i].L,L=lanes[i].L,Right=lanes[i].R,R=lanes[i].R};
     }
     public void Publish(Mix mix) {
+        if(levels!=null && levels.Length!=mix.Count) throw new InvalidOperationException("Track count changed");
         bool solo=mix.Exists(t=>t.Solo);
         var snapshot=new Lane[mix.Count];
         for(int i=0;i<mix.Count;i++) {
@@ -35,34 +53,77 @@ sealed class Blocks : ISampleProvider {
         }
         Volatile.Write(ref lanes,snapshot);
     }
-    public void Seek(int frame) => Interlocked.Exchange(ref requested,Math.Clamp(frame,0,length));
-    public int Position(long deviceFrames) {
-        int pending=Volatile.Read(ref requested);
-        return pending>=0 ? pending : (int)Math.Clamp(deviceFrames+Volatile.Read(ref origin),Volatile.Read(ref firstFrame),length);
+    public void Seek(int frame) {
+        long generation=unchecked((Volatile.Read(ref request)>>32)+1);
+        Volatile.Write(ref request,(generation<<32)|(uint)Math.Clamp(frame,0,length));
     }
 
-    // Keep the device running through the final queued frames. The UI stops
-    // it when the output clock reaches the end, or on a device failure.
+    // UI thread only. Keep reporting the old timeline until the output clock
+    // has consumed audio preceding the next seek, including queued silence.
+    public int Position(long deviceFrames) {
+        while(head!=Volatile.Read(ref tail)) {
+            var next=anchors[head];
+            if(deviceFrames<next.Submitted) break;
+            audible=next;
+            Volatile.Write(ref head,(head+1)%anchors.Length);
+        }
+        return (int)Math.Clamp((long)(uint)audible.Request+deviceFrames-audible.Submitted,0,length);
+    }
+
     public int Read(Span<float> buffer) {
-        int target=Interlocked.Exchange(ref requested,-1);
-        if(target>=0) {
-            cursor=target;
-            Volatile.Write(ref firstFrame,target);
-            Volatile.Write(ref origin,target-submitted);
+        if((buffer.Length&1)!=0) throw new ArgumentException("Expected complete stereo frames.",nameof(buffer));
+        if(buffer.IsEmpty) return 0;
+        long latest=Volatile.Read(ref request);
+        int next=(tail+1)%anchors.Length;
+        // If the UI stalls, keep rendering. Never overwrite an unread anchor.
+        if(latest!=applied && next!=Volatile.Read(ref head)) {
+            cursor=(int)latest;
+            applied=latest;
+            fromL=lastL;
+            fromR=lastR;
+            blendLeft=Blend;
+            anchors[tail]=new Anchor(latest,submitted);
+            Volatile.Write(ref tail,next);
         }
         buffer.Clear();
         int frames=Math.Min(buffer.Length/2,length-cursor);
-        foreach(var lane in Volatile.Read(ref lanes)) {
-            if(lane.L==0 && lane.R==0) continue;
+        var snapshot=Volatile.Read(ref lanes);
+        for(int j=0;j<snapshot.Length;j++) {
+            var lane=snapshot[j];
+            ref var level=ref levels[j];
+            if(level.L!=lane.L || level.R!=lane.R) {
+                level.L=lane.L;
+                level.R=lane.R;
+                level.Remaining=Ramp;
+            }
             int stride=lane.Channels*2;
             int count=Math.Min(frames,lane.Data.Length/stride-cursor);
-            for(int i=0;i<count;i++) {
+            for(int i=0;i<frames;i++) {
+                if(level.Remaining>0) {
+                    level.Left+=(level.L-level.Left)/level.Remaining;
+                    level.Right+=(level.R-level.Right)/level.Remaining;
+                    level.Remaining--;
+                }
+                if(i>=count) {
+                    if(level.Remaining==0) break;
+                    continue;
+                }
                 int k=(cursor+i)*stride;
-                buffer[2*i]+=lane.L*BitConverter.ToInt16(lane.Data,k);
-                buffer[2*i+1]+=lane.R*BitConverter.ToInt16(lane.Data,k+stride-2);
+                buffer[2*i]+=level.Left*BitConverter.ToInt16(lane.Data,k);
+                buffer[2*i+1]+=level.Right*BitConverter.ToInt16(lane.Data,k+stride-2);
             }
         }
-        for(int i=0;i<2*frames;i++) buffer[i]=Math.Clamp(buffer[i],-1f,32767f/32768);
+        for(int i=0;i<buffer.Length/2;i++) {
+            lastL=Math.Clamp(buffer[2*i],-1f,32767f/32768);
+            lastR=Math.Clamp(buffer[2*i+1],-1f,32767f/32768);
+            if(blendLeft>0) {
+                float weight=--blendLeft/(float)Blend;
+                lastL+=(fromL-lastL)*weight;
+                lastR+=(fromR-lastR)*weight;
+            }
+            buffer[2*i]=lastL;
+            buffer[2*i+1]=lastR;
+        }
         cursor+=frames;
         submitted+=buffer.Length/2;
         return buffer.Length;
