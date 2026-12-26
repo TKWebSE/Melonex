@@ -82,7 +82,7 @@ namespace Dtm.MidiDomain {
                         ended=true; break;
                     }
                     if(meta==0x51) {
-                        if(length!=3 || tempos.Count>=65535 ||
+                        if(length!=3 || tempos.Count>=65536 ||
                             (tempos.Count>0 && tempos[tempos.Count-1].Tick>=tick))
                             throw Bad("Invalid or duplicate tempo.");
                         int us=(r.Byte()<<16)|(r.Byte()<<8)|r.Byte();
@@ -121,7 +121,10 @@ namespace Dtm.MidiDomain {
                 }
             }
             if(!ended) throw Bad("End of track is required.");
-            if(tempos.Count==0 || tempos[0].Tick!=0) tempos.Insert(0,new TempoPoint(0,500000));
+            if(tempos.Count==0 || tempos[0].Tick!=0) {
+                if(tempos.Count>=65536) throw Bad("Default tempo would exceed tempo point limit.");
+                tempos.Insert(0,new TempoPoint(0,500000));
+            }
             notes.Sort(delegate(Note a,Note b) {
                 int c=a.StartTick.CompareTo(b.StartTick); if(c!=0)return c;
                 c=a.Channel.CompareTo(b.Channel); return c!=0?c:a.Pitch.CompareTo(b.Pitch);
