@@ -71,8 +71,7 @@ class SmfMultiTrackTests {
         Reject(File(1,Eot,new byte[]{0x81,0x80,0x80,0x80,0,0xff,0x2f,0}),"VLQ overflow");
         Reject(File(1,Eot,new byte[]{0,0xf0,0,0,0xff,0x2f,0}),"SysEx reject");
         Reject(File(1,Eot,new byte[]{0,0xb0,1,2,0,0xff,0x2f,0}),"CC unsupported");
-        var invalid=File(1,conductor,one);invalid[25]=0;invalid[24]=0; // replaced below using explicit track length mutations
-        invalid=File(1,conductor,one);invalid[21]=255;Reject(invalid,"chunk exceeds file");
+        var invalid=File(1,conductor,one);invalid[21]=255;Reject(invalid,"chunk exceeds file");
         invalid=File(1,conductor,one);invalid[21]=1;Reject(invalid,"chunk truncates event");
         invalid=File(1,conductor,one);invalid[11]=1;Reject(invalid,"unexpected extra chunk");
         invalid=File(1,conductor,one);invalid[11]=3;Reject(invalid,"missing chunk");
