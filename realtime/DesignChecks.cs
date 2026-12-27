@@ -146,6 +146,46 @@ static class DesignChecks {
         Layout(ui,lanes);
         var row=lanes.Controls.OfType<FlowLayoutPanel>().First();
         var wave=row.Controls.OfType<Panel>().Single(p=>p.Name=="waveform");
+        var controls=row.Controls.OfType<StudioMixerControl>().ToArray();
+        Check(controls.Length==2 && !row.Controls.OfType<NumericUpDown>().Any(),"mixer replaces visible spinner controls");
+        var gain=controls[0];var pan=controls[1];
+        Check(gain.Value==88 && pan.Value==-18,"initial fixture values");
+        static void Mouse(StudioMixerControl control,string method,int x,int y,int clicks=1) =>
+            typeof(StudioMixerControl).GetMethod(method,BindingFlags.NonPublic|BindingFlags.Instance)
+                .Invoke(control,new object[]{new MouseEventArgs(MouseButtons.Left,clicks,x,y,0)});
+        static void Key(StudioMixerControl control,Keys key) {
+            var e=new KeyEventArgs(key);
+            typeof(StudioMixerControl).GetMethod("OnKeyDown",BindingFlags.NonPublic|BindingFlags.Instance)
+                .Invoke(control,new object[]{e});
+            Check(e.Handled,"mixer key handled: "+key);
+        }
+        ui.Toggle();
+        Mouse(gain,"OnMouseDown",gain.Width/2,35);
+        Mouse(gain,"OnMouseMove",gain.Width-1,35);
+        Mouse(gain,"OnMouseUp",gain.Width-1,35);
+        Check(fixture[0].Gain==200,"fader drag publishes max gain during virtual playback");
+        Key(gain,Keys.Left);Check(fixture[0].Gain==199,"fader keyboard fine step");
+        Key(gain,Keys.Home);Check(fixture[0].Gain==0,"fader keyboard minimum");
+        Mouse(gain,"OnMouseDoubleClick",gain.Width/2,35,2);Check(fixture[0].Gain==100,"fader double reset");
+        Mouse(pan,"OnMouseDown",42,33);
+        Mouse(pan,"OnMouseMove",142,33);
+        Mouse(pan,"OnMouseUp",142,33);
+        Check(fixture[0].Pan==100,"pan drag clamps right");
+        Key(pan,Keys.PageDown);Check(fixture[0].Pan==90,"pan coarse keyboard step");
+        Key(pan,Keys.Home);Check(fixture[0].Pan==0,"pan center reset");
+        Key(pan,Keys.Left);Check(fixture[0].Pan==-1,"pan signed fine step");
+        pan.AccessibilityObject.Value="-18";Check(fixture[0].Pan==-18,"accessible editable numeric value");
+        gain.AccessibilityObject.Value="88";Check(fixture[0].Gain==88,"accessible gain value");
+        ui.Toggle();
+        using(var bitmap=new Bitmap(gain.Width,gain.Height)) {
+            gain.DrawToBitmap(bitmap,new Rectangle(Point.Empty,bitmap.Size));
+            Check(bitmap.GetPixel(gain.Width/2,35)!=bitmap.GetPixel(1,1),"fader geometry distinct");
+        }
+        ui.ResetMix(fixture,null);
+        row=lanes.Controls.OfType<FlowLayoutPanel>().First();
+        wave=row.Controls.OfType<Panel>().Single(p=>p.Name=="waveform");
+        Application.DoEvents();
+        Console.WriteLine("PASS DAW mixer fader and pan drag, keyboard, reset and accessible values with virtual playback");
         int initialWidth=wave.Width;
         ui.ClientSize=new Size(940,ui.ClientSize.Height);
         Application.DoEvents();

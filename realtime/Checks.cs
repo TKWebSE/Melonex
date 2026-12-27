@@ -229,7 +229,7 @@ static class Checks {
         ui.ResetMix(mix,path);
         ui.Show(); Application.DoEvents();
         var row=ui.Controls.OfType<FlowLayoutPanel>().Single(p=>p.AutoScroll).Controls[0];
-        var gain=row.Controls.OfType<NumericUpDown>().First();
+        var gain=row.Controls.OfType<StudioMixerControl>().First();
         var mute=row.Controls.OfType<CheckBox>().First();
         gain.Value=60; mute.Checked=true;
         Require(mix[0].Gain==60 && mix[0].Mute,"controls");

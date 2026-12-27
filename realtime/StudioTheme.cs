@@ -377,7 +377,8 @@ sealed class StudioButton : Button {
         StudioFlowPanel.PaintParentBackdrop(this,e.Graphics);
         var palette=StudioTheme.ButtonPalette(Role,VisualState);
         StudioTheme.PaintGlassButton(e.Graphics,ClientRectangle,palette,StudioTheme.Px(this,7),Focused);
-        TextRenderer.DrawText(e.Graphics,Text,Font,ClientRectangle,palette.Ink,
+        string caption=Text=="再生 / 停止" ? (Active?"■  停止":"▶  再生") : Text=="先頭"?"|◀  先頭":Text=="録音…"?"●  録音…":Text;
+        TextRenderer.DrawText(e.Graphics,caption,Font,ClientRectangle,palette.Ink,
             TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix);
     }
 }

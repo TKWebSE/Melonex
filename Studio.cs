@@ -377,12 +377,14 @@ sealed partial class Studio : Form {
 #endif
                 BackColor=Color.FromArgb(34,40,53)};
             var name=new Label{Text=t.Name,Width=146,AutoEllipsis=true,Height=46,UseMnemonic=false};
-            var gain=new NumericUpDown{Maximum=200,Value=t.Gain,Width=64};
-            var pan=new NumericUpDown{Minimum=-100,Maximum=100,Value=t.Pan,Width=64};
 #if M15
+            var gain=new StudioMixerControl(false,t.Gain);
+            var pan=new StudioMixerControl(true,t.Pan);
             var mute=new StudioGlassCheckBox{Text="消音",Checked=t.Mute,Width=65};
             var solo=new StudioGlassCheckBox{Text="ソロ",Checked=t.Solo,Width=60};
 #else
+            var gain=new NumericUpDown{Maximum=200,Value=t.Gain,Width=64};
+            var pan=new NumericUpDown{Minimum=-100,Maximum=100,Value=t.Pan,Width=64};
             var mute=new CheckBox{Text="消音",Checked=t.Mute,Width=65};
             var solo=new CheckBox{Text="ソロ",Checked=t.Solo,Width=60};
 #endif
@@ -401,8 +403,10 @@ sealed partial class Studio : Form {
             name.Width=166; name.Height=64; name.TextAlign=ContentAlignment.MiddleLeft;
             name.BackColor=Color.Transparent;
             help.SetToolTip(name,t.Name);
-            StudioTheme.Input(gain,$"トラック {trackNumber} 音量");
-            StudioTheme.Input(pan,$"トラック {trackNumber} パン");
+            gain.AccessibleName=$"トラック {trackNumber} 音量";
+            pan.AccessibleName=$"トラック {trackNumber} パン";
+            help.SetToolTip(gain,"音量：横ドラッグ・矢印キー。ダブルクリックで100%。F2/右クリックで精密入力。");
+            help.SetToolTip(pan,"パン：上下左右ドラッグ・矢印キー。ダブルクリック/Homeで中央。F2/右クリックで精密入力。");
             mute.ForeColor=solo.ForeColor=StudioTheme.Text;
             mute.AccessibleName=$"トラック {trackNumber} 消音";
             solo.AccessibleName=$"トラック {trackNumber} ソロ";
@@ -433,8 +437,12 @@ sealed partial class Studio : Form {
             };
             wave.MouseDown+=(o,e)=>Safe(()=>Jump((int)(e.X*(long)length/203)));
 #endif
+#if M15
+            row.Controls.AddRange(new Control[]{name,gain,pan,mute,solo,wave});
+#else
             row.Controls.AddRange(new Control[]{name,new Label{Text="音量%",Width=51},gain,
                 new Label{Text="パン",Width=40},pan,mute,solo,wave});
+#endif
             var remove=ButtonFor(row,"削除",()=>{
 #if M15
                 RequirePlain();
@@ -473,7 +481,8 @@ sealed partial class Studio : Form {
             Safe(()=>Edit(key==(Keys.Control|Keys.Z)?"undo":"redo"));
             return true;
         }
-        if(ActiveControl is ComboBox && key==Keys.Space) return base.ProcessCmdKey(ref msg,key);
+        if((ActiveControl is ComboBox || ActiveControl is StudioMixerControl) && key==Keys.Space)
+            return base.ProcessCmdKey(ref msg,key);
 #endif
         if(key==Keys.Space && !(ActiveControl is ButtonBase) && !(ActiveControl is NumericUpDown)) { Safe(Toggle); return true; }
         if(key==(Keys.Control|Keys.S)) { Safe(()=>Save(false,false)); return true; }
