@@ -18,7 +18,7 @@ sealed partial class Studio {
     }
     Button undo,redo,split,trim,move,record;
     FlowLayoutPanel actions;
-    internal bool ClipKeys => ActiveControl is not (ComboBox or NumericUpDown or TextBoxBase);
+    internal bool ClipKeys => ActiveControl is not (ComboBox or NumericUpDown or StudioMixerControl or TextBoxBase);
     void UpdateActions() {
         record.Enabled=!InputBlocked && !player.Pending;
         bool ready=!player.Pending && clips.SelectedItem!=null;
