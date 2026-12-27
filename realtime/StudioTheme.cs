@@ -90,18 +90,38 @@ static class StudioTheme {
         panel.WrapContents=true;
         panel.FlowDirection=FlowDirection.LeftToRight;
         panel.Controls.Add(Section(name,labelColor,labelWidth));
-        panel.Layout+=(o,e)=>FitStrip(panel);
+        bool fitting=false;
+        panel.Layout+=(o,e)=>{
+            if(fitting) return;
+            fitting=true;
+            try { FitStrip(panel); } finally { fitting=false; }
+        };
     }
 
     static void FitStrip(FlowLayoutPanel panel) {
         int available=panel.ClientSize.Width-panel.Padding.Horizontal;
         if(available<=0) return;
+        // Keep the transport label and both transport buttons together. If the project
+        // strip does not fit, break after export rather than orphaning the play button.
+        if(panel.Name=="プロジェクト") {
+            Control boundary=null;
+            int totalWidth=0;
+            foreach(Control child in panel.Controls) {
+                totalWidth+=child.Width+child.Margin.Horizontal;
+                if(child.Text=="WAV 出力") boundary=child;
+            }
+            if(boundary!=null) {
+                bool wrap=totalWidth>available;
+                if(panel.GetFlowBreak(boundary)!=wrap) panel.SetFlowBreak(boundary,wrap);
+            }
+        }
         int used=0,line=0,total=panel.Padding.Vertical;
         foreach(Control child in panel.Controls) {
             int width=child.Width+child.Margin.Horizontal,height=child.Height+child.Margin.Vertical;
             if(used>0 && used+width>available) { total+=line; used=0; line=0; }
             used+=width;
             line=Math.Max(line,height);
+            if(panel.GetFlowBreak(child)) { total+=line; used=0; line=0; }
         }
         total+=line;
         if(panel.Height!=total) panel.Height=total;

@@ -47,6 +47,11 @@ static class DesignChecks {
                     "toolbar clipping: "+strip.Name+"/"+child.Text);
             }
         }
+        var project=ui.Controls.OfType<FlowLayoutPanel>().Single(p=>p.Name=="プロジェクト");
+        var transport=project.Controls.OfType<Label>().Single(p=>p.Text=="再生操作");
+        var first=project.Controls.OfType<Button>().Single(p=>p.Text=="先頭");
+        var play=project.Controls.OfType<Button>().Single(p=>p.Text=="再生 / 停止");
+        Check(transport.Top==first.Top && first.Top==play.Top,"transport group must not split");
         Console.WriteLine($"DTM layout form {ui.ClientSize}, viewport {lanes.ClientSize}, screen {Screen.FromControl(ui).WorkingArea.Size}");
         foreach(var row in lanes.Controls.OfType<FlowLayoutPanel>()) {
             Check(row.Right<=lanes.ClientSize.Width && row.Right<=ui.ClientSize.Width,

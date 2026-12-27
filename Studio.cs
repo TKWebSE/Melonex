@@ -116,7 +116,8 @@ sealed partial class Studio : Form {
         b.FlatAppearance.BorderSize=0;
 #if M15
         b.Height=StudioTheme.ControlHeight;
-        b.Width=text=="再生 / 停止" ? 116 : text=="録音…" ? 76 : 92;
+        b.Width=panel.Name=="プロジェクト" ? (text=="再生 / 停止" ? 112 : 88)
+            : text=="録音…" ? 76 : 92;
         StudioTheme.Action(b,primary:text=="再生 / 停止",destructive:text=="録音…" || text=="削除" || text=="MIDI 削除");
 #endif
         b.Click+=(o,e)=>Safe(action);
