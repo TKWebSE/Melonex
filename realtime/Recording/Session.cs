@@ -38,6 +38,9 @@ sealed class CaptureGuard {
 }
 
 sealed class Session {
+    // 5.46 s of PCM16 at 48 kHz, 512 KiB mono / 1 MiB stereo; the existing
+    // 64 MiB persisted audio budget and bounded producer/overflow behavior stay unchanged.
+    internal const int DefaultCapacity=262144;
     readonly CaptureGuard guard;
     readonly int timeout;
     int finishing,closed,active;
@@ -47,6 +50,7 @@ sealed class Session {
     readonly long limit;
     volatile Exception fault;
     public long Frames=>take.Frames;
+    internal int BufferCapacity=>take.Capacity;
     public string PathName=>take.Destination;
     public bool Failed=>fault!=null || take.State==Phase.Failed;
     public static long Budget(Mix mix,ProjectModel model,long start,int channels) {
@@ -60,7 +64,7 @@ sealed class Session {
     }
     public static string Folder=>Path.Combine(Environment.GetFolderPath(
         Environment.SpecialFolder.LocalApplicationData),"DTM","Recordings");
-    public Session(ICapture capture,string folder,int channels,long start,long budget,int capacity=65536,CaptureGuard guard=null,int timeout=5000) {
+    public Session(ICapture capture,string folder,int channels,long start,long budget,int capacity=DefaultCapacity,CaptureGuard guard=null,int timeout=5000) {
         this.guard=guard ?? CaptureGuard.Hardware;
         this.timeout=timeout;
         if(this.guard.Blocked) throw new IOException(CaptureGuard.Warning);
