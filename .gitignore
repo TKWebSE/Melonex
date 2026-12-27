@@ -1,7 +1,9 @@
-﻿/out/
+/out/
 *.wav
 *.dtm
 *.bak
 *.tmp
 *.exe
 *.zip
+/realtime/bin/
+/realtime/obj/

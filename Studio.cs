@@ -14,7 +14,13 @@ sealed class Studio : Form {
     int frame;
     bool dirty;
     string file;
+#if M15
+    string fault;
+    internal Studio(Player output=null) {
+        if(output!=null) player=output;
+#else
     internal Studio() {
+#endif
         Text="DTM   /   48 kHz   •   PCM 16";
         Font=new Font("Yu Gothic UI",10);
         BackColor=Color.FromArgb(22,26,36); ForeColor=Color.WhiteSmoke;
@@ -30,11 +36,15 @@ sealed class Studio : Form {
         ButtonFor(bar,"先頭",()=>Jump(0));
         ButtonFor(bar,"再生 / 停止",Toggle);
         seek.Scroll+=(o,e)=>Safe(()=>Jump(seek.Value));
+#if M15
+        timer.Tick+=(o,e)=>Poll();
+#else
         timer.Tick+=(o,e)=>Safe(()=>{
             frame=Math.Min(player.Position,mix.Frames);
             if(frame>=mix.Frames) Stop();
             UpdateTime();
         });
+#endif
         FormClosing+=(o,e)=>{ e.Cancel=true; Safe(()=>{ Stop(); e.Cancel=!CanLeave(); }); };
         FormClosed+=(o,e)=>timer.Dispose();
         RefreshTracks();
@@ -66,6 +76,9 @@ sealed class Studio : Form {
         return ResolveChanges(choice,()=>Save(false,false));
     }
     internal void ResetMix(Mix next,string path) {
+#if M15
+        fault=null;
+#endif
         Stop(); mix=next; file=path; frame=0; dirty=false; RefreshTracks();
     }
     void Open() {
@@ -102,11 +115,33 @@ sealed class Studio : Form {
         UpdateTime();
         return true;
     }
+#if M15
+    internal void Poll() {
+        if(!player.Running) return;
+        try {
+            frame=player.Position;
+            if(frame>=mix.Frames && !player.Pending && !seek.Capture) Stop();
+            else UpdateTime();
+        } catch(Exception ex) {
+            timer.Stop();
+            fault="出力停止 / "+ex.Message+" "+ex.InnerException?.Message;
+            try { player.Dispose(); } catch(Exception cleanup) { fault+=" / "+cleanup.Message; }
+            UpdateTime();
+        }
+    }
+#endif
     void Stop() {
         if(player.Running) frame=Math.Min(mix.Frames,player.Position);
         timer.Stop(); player.Dispose(); UpdateTime();
     }
     internal void Jump(int target) {
+#if M15
+        if(player.Running) {
+            player.Seek(target);
+            UpdateTime();
+            return;
+        }
+#endif
         bool resume=player.Running;
         Stop(); frame=target;
         if(resume && frame<mix.Frames) Toggle();
@@ -116,19 +151,36 @@ sealed class Studio : Form {
         if(player.Running) { Stop(); return; }
         if(mix.Frames==0) return;
         if(frame>=mix.Frames) frame=0;
+#if M15
+        fault=null;
+#endif
         player.Start(mix,frame); timer.Start(); UpdateTime();
     }
     void Changed() {
         dirty=true;
+#if M15
+        if(player.Running) player.Change(mix);
+#else
         if(player.Running) Safe(()=>Jump(Math.Min(player.Position,mix.Frames)));
+#endif
         UpdateTime();
     }
     void UpdateTime() {
-        seek.Value=Math.Min(frame,seek.Maximum);
+#if M15
+        if(!seek.Capture)
+#endif
+            seek.Value=Math.Min(frame,seek.Maximum);
         status.Text=String.Format("   {0}    {1:F2} / {2:F2} 秒     |     {3}   {4}      Space 再生/停止（ボタン・入力欄以外）    Ctrl+S 保存",
             player.Running?"再生中":"停止",frame/48000.0,mix.Frames/48000.0,
             Path.GetFileName(file)??"新規",dirty?"* 未保存":"");
+#if M15
+        Text="DTM 1.5   /   "+(fault ?? player.Status)+(player.Pending?"   シーク待機中":"");
+        foreach(Control row in lanes.Controls)
+            foreach(Control child in row.Controls)
+                if(child is Panel) child.Invalidate();
+#else
         lanes.Invalidate(true);
+#endif
     }
     void RefreshTracks() {
         while(lanes.Controls.Count>0) lanes.Controls[0].Dispose();
@@ -174,7 +226,15 @@ sealed class Studio : Form {
         return base.ProcessCmdKey(ref msg,key);
     }
     [STAThread] static void Main(string[] args) {
+#if M15
+        ApplicationConfiguration.Initialize();
+        if(args.Length==1 && args[0].StartsWith("--test",StringComparison.Ordinal)) {
+            Checks.Run(args[0]=="--test-device");
+            return;
+        }
+#else
         Application.EnableVisualStyles();
+#endif
         using(var studio=new Studio()) {
             if(args.Length==1 && args[0]=="--smoke")
                 studio.Shown+=(o,e)=>studio.BeginInvoke(new Action(studio.Close));

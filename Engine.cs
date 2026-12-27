@@ -64,6 +64,9 @@ sealed class Mix : List<Track> {
         w.Write(0x20746d66); w.Write(16); w.Write((short)1); w.Write((short)2);
         w.Write(48000); w.Write(192000); w.Write((short)4); w.Write((short)16);
         w.Write(0x61746164); w.Write(frames*4);
+#if M15
+        new Blocks(this,start).WritePcm(w,frames);
+#else
         bool solo=Exists(t=>t.Solo);
         var block=new double[8192];
         var bytes=new byte[16384];
@@ -88,5 +91,6 @@ sealed class Mix : List<Track> {
             }
             w.Write(bytes,0,count*4);
         }
+#endif
     }
 }
