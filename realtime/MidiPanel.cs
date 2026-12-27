@@ -11,7 +11,7 @@ sealed partial class Studio {
     internal Func<string,bool> ConfirmMerge;
 
     void SetupMidi() {
-        var strip=new FlowLayoutPanel{Dock=DockStyle.Top,Height=46};
+        var strip=new StudioFlowPanel{Dock=DockStyle.Top,Height=46};
         StudioTheme.Strip(strip,"MIDI / 音源",StudioTheme.Midi,88);
         StudioTheme.Input(score,"MIDIと拍子・テンポ・音符情報");
         score.Width=420;

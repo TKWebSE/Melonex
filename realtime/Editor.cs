@@ -31,7 +31,7 @@ sealed partial class Studio {
     void SetupEditor(FlowLayoutPanel bar) {
         actions=bar;
         SetupMidi();
-        var tools=new FlowLayoutPanel{Dock=DockStyle.Top,Height=48};
+        var tools=new StudioFlowPanel{Dock=DockStyle.Top,Height=48};
         StudioTheme.Strip(tools,"クリップ編集",StudioTheme.Accent,88);
         StudioTheme.Input(clips,"編集対象のクリップ");
         clips.Width=244;

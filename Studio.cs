@@ -7,18 +7,25 @@ sealed partial class Studio : Form {
     internal Mix mix=new Mix();
     readonly Player player=new Player();
     readonly Timer timer=new Timer{Interval=40};
+#if M15
+    readonly FlowLayoutPanel lanes=new StudioFlowPanel{Role=GlassPaneRole.Canvas,Dock=DockStyle.Fill,
+        AutoScroll=true,FlowDirection=FlowDirection.TopDown,WrapContents=false};
+    readonly Label status=new StudioGlassLabel{Dock=DockStyle.Top,Height=32,TextAlign=ContentAlignment.MiddleLeft};
+#else
     readonly FlowLayoutPanel lanes=new FlowLayoutPanel{Dock=DockStyle.Fill,AutoScroll=true,
         FlowDirection=FlowDirection.TopDown,WrapContents=false};
-    readonly TrackBar seek=new TrackBar{Dock=DockStyle.Top,Maximum=1,TickStyle=TickStyle.None};
     readonly Label status=new Label{Dock=DockStyle.Top,Height=32,TextAlign=ContentAlignment.MiddleLeft};
+#endif
+    readonly TrackBar seek=new TrackBar{Dock=DockStyle.Top,Maximum=1,TickStyle=TickStyle.None};
     int frame;
     bool dirty;
     string file;
 #if M15
     string fault;
-    readonly Label header=new Label{Dock=DockStyle.Top,Height=44,TextAlign=ContentAlignment.MiddleLeft,
+    readonly Label header=new StudioGlassLabel{Header=true,Dock=DockStyle.Top,Height=44,TextAlign=ContentAlignment.MiddleLeft,
         Text="DTM  /  STUDIO    ・    オーディオワークスペース",AutoEllipsis=true};
-    readonly Label notice=new Label{Dock=DockStyle.Bottom,Height=48,TextAlign=ContentAlignment.MiddleLeft};
+    readonly Label notice=new StudioGlassLabel{Dock=DockStyle.Bottom,Height=48,TextAlign=ContentAlignment.MiddleLeft};
+    StudioButton transportButton;
     readonly ToolTip help=new ToolTip();
     bool resizingLanes;
     internal Studio(Player output=null) {
@@ -30,7 +37,11 @@ sealed partial class Studio : Form {
         Font=new Font("Yu Gothic UI",10);
         BackColor=Color.FromArgb(22,26,36); ForeColor=Color.WhiteSmoke;
         ClientSize=new Size(990,540); MinimumSize=new Size(920,400);
+#if M15
+        var bar=new StudioFlowPanel{Role=GlassPaneRole.Strip,Dock=DockStyle.Top,Height=54};
+#else
         var bar=new FlowLayoutPanel{Dock=DockStyle.Top,Height=54};
+#endif
         Controls.AddRange(new Control[]{lanes,seek,status,bar});
 #if M15
         // Native WinForms typography and per-monitor scaling; palette from DESIGN.md.
@@ -75,7 +86,11 @@ sealed partial class Studio : Form {
         bar.Controls.Add(StudioTheme.Section("再生操作",StudioTheme.Accent,72));
 #endif
         ButtonFor(bar,"先頭",()=>Jump(0));
+#if M15
+        transportButton=(StudioButton)ButtonFor(bar,"再生 / 停止",Toggle);
+#else
         ButtonFor(bar,"再生 / 停止",Toggle);
+#endif
 #if M15
         bar.SendToBack();
         Controls.Add(header);
@@ -290,6 +305,7 @@ sealed partial class Studio : Form {
 #if M15
         status.Text=$"{(player.Running ? "▶ 再生中" : "■ 停止")}   {frame/48000.0:F2} / {mix.Frames/48000.0:F2} 秒     |     {mix.Count:00} トラック   |   {Path.GetFileName(file)??"新規"}   {(dirty?"● 未保存":file==null?"変更なし":"保存済み")}";
         status.ForeColor=player.Running ? StudioTheme.Accent : StudioTheme.Text;
+        if(transportButton!=null) transportButton.Active=player.Running;
         string banner=InputBlocked
             ? "入力停止未確認・録音無効。Windowsのマイクを確認し、保存後に終了してください。"
             : fault ?? (player.Pending ? "シーク待機中・位置変更を反映中" : "Space 再生/停止（ボタン・入力欄以外）  ・  Ctrl+S 保存  ・  Ctrl+Z / Y 編集を戻す・やり直す");
@@ -347,20 +363,29 @@ sealed partial class Studio : Form {
         frame=Math.Min(frame,length);
 #if M15
         if(mix.Count==0) {
-            var empty=new Label{Text="オーディオトラックがありません。  ＋ WAV または MIDI 読込 で素材を追加してください。\nMIDIだけのプロジェクトもここから再生できます。",ForeColor=StudioTheme.Secondary,
+            var empty=new Label{BackColor=Color.Transparent,Text="オーディオトラックがありません。  ＋ WAV または MIDI 読込 で素材を追加してください。\nMIDIだけのプロジェクトもここから再生できます。",ForeColor=StudioTheme.Secondary,
                 Width=StudioTheme.Px(lanes,780),Height=StudioTheme.Px(lanes,64),Padding=new Padding(StudioTheme.S12),TextAlign=ContentAlignment.MiddleLeft};
             lanes.Controls.Add(empty);
         }
         int trackNumber=0;
 #endif
         foreach(var t in mix) {
+#if M15
+            var row=new StudioFlowPanel{Role=GlassPaneRole.Card,Width=866,Height=88,Padding=new Padding(6),
+#else
             var row=new FlowLayoutPanel{Width=866,Height=88,Padding=new Padding(6),
+#endif
                 BackColor=Color.FromArgb(34,40,53)};
             var name=new Label{Text=t.Name,Width=146,AutoEllipsis=true,Height=46,UseMnemonic=false};
             var gain=new NumericUpDown{Maximum=200,Value=t.Gain,Width=64};
             var pan=new NumericUpDown{Minimum=-100,Maximum=100,Value=t.Pan,Width=64};
+#if M15
+            var mute=new StudioGlassCheckBox{Text="消音",Checked=t.Mute,Width=65};
+            var solo=new StudioGlassCheckBox{Text="ソロ",Checked=t.Solo,Width=60};
+#else
             var mute=new CheckBox{Text="消音",Checked=t.Mute,Width=65};
             var solo=new CheckBox{Text="ソロ",Checked=t.Solo,Width=60};
+#endif
             gain.ValueChanged+=(o,e)=>{t.Gain=(int)gain.Value; Changed();};
             pan.ValueChanged+=(o,e)=>{t.Pan=(int)pan.Value; Changed();};
             mute.CheckedChanged+=(o,e)=>{t.Mute=mute.Checked; Changed();};
@@ -374,6 +399,7 @@ sealed partial class Studio : Form {
             name.Text=$"{++trackNumber:00}   {t.Name}\n{(t.Channels==2?"STEREO":"MONO")}   {t.Frames/48000.0:F2}秒";
             name.AccessibleName=$"トラック {trackNumber}: {t.Name}";
             name.Width=166; name.Height=64; name.TextAlign=ContentAlignment.MiddleLeft;
+            name.BackColor=Color.Transparent;
             help.SetToolTip(name,t.Name);
             StudioTheme.Input(gain,$"トラック {trackNumber} 音量");
             StudioTheme.Input(pan,$"トラック {trackNumber} パン");
@@ -427,6 +453,7 @@ sealed partial class Studio : Form {
                     StudioTheme.S4+Math.Max(0,(64-child.Height)/2),StudioTheme.S4,StudioTheme.S4);
                 if(child is Label label && child!=name) {
                     label.ForeColor=StudioTheme.Secondary;
+                    label.BackColor=Color.Transparent;
                     label.TextAlign=ContentAlignment.MiddleCenter;
                 }
             }

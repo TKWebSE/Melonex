@@ -65,7 +65,46 @@ static class DesignChecks {
         }
     }
 
+
+    static void GlassRendering() {
+        if(SystemInformation.HighContrast) return;
+        foreach(GlassButtonRole role in Enum.GetValues<GlassButtonRole>()) {
+            foreach(GlassButtonState state in Enum.GetValues<GlassButtonState>()) {
+                var palette=StudioTheme.ButtonPalette(role,state);
+                // Account for the maximum translucent reflection at the brightest end.
+                Readable(palette.Ink,StudioTheme.MixColor(palette.Top,Color.White,18.0/255),
+                    $"{role}/{state} glass sheen");
+                Readable(palette.Ink,palette.Bottom,$"{role}/{state} glass base");
+            }
+        }
+        static Color[] Sample(GlassButtonState state) {
+            using var image=new Bitmap(112,36);
+            using var paint=Graphics.FromImage(image);
+            paint.Clear(StudioTheme.Canvas);
+            StudioTheme.PaintGlassButton(paint,new Rectangle(0,0,112,36),
+                StudioTheme.ButtonPalette(GlassButtonRole.Primary,state),7,false);
+            return new[]{image.GetPixel(12,6),image.GetPixel(12,28),image.GetPixel(12,2)};
+        }
+        Color[] normal=Sample(GlassButtonState.Normal),hover=Sample(GlassButtonState.Hover),
+            pressed=Sample(GlassButtonState.Pressed),active=Sample(GlassButtonState.Active);
+        Check(normal[0]!=normal[1],"glass button has a real gradient, not a flat tint");
+        Check(!normal.SequenceEqual(hover) && !normal.SequenceEqual(pressed) &&
+              !pressed.SequenceEqual(hover) && !normal.SequenceEqual(active),
+            "hover, pressed and active glass states are visibly distinct");
+        static Color PanelOver(Color background) {
+            using var image=new Bitmap(160,80);
+            using var paint=Graphics.FromImage(image);
+            paint.Clear(background);
+            StudioTheme.PaintPane(paint,new Rectangle(0,0,160,80),GlassPaneRole.Card,10);
+            return image.GetPixel(80,35);
+        }
+        Check(PanelOver(Color.FromArgb(20,30,70))!=PanelOver(Color.FromArgb(70,25,35)),
+            "card tint really alpha-composites with different background colors");
+        Console.WriteLine("PASS glass gradients, reflection-aware text contrast, interaction states and alpha composite");
+    }
+
     internal static void Run() {
+        GlassRendering();
         if(!SystemInformation.HighContrast) {
             Readable(StudioTheme.Text,StudioTheme.Canvas,"body/canvas");
             Readable(StudioTheme.Text,StudioTheme.Surface,"body/surface");
@@ -99,6 +138,11 @@ static class DesignChecks {
         ui.Show();
         Application.DoEvents();
         var lanes=ui.Controls.OfType<FlowLayoutPanel>().Single(p=>p.AutoScroll);
+        var play=ui.Controls.OfType<FlowLayoutPanel>().SelectMany(p=>p.Controls.OfType<StudioButton>())
+            .Single(b=>b.Text=="再生 / 停止");
+        Check(!play.Active,"transport glass initially stopped");
+        ui.Toggle(); Check(play.Active,"transport glass reflects actual virtual playback");
+        ui.Toggle(); Check(!play.Active,"transport glass resets when stopped");
         Layout(ui,lanes);
         var row=lanes.Controls.OfType<FlowLayoutPanel>().First();
         var wave=row.Controls.OfType<Panel>().Single(p=>p.Name=="waveform");
