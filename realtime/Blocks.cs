@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Collections.Immutable;
 using System.Threading;
 using NAudio.Wave;
 
@@ -8,9 +9,14 @@ using NAudio.Wave;
 sealed class Blocks : ISampleProvider {
     readonly record struct Lane(float L,float R);
     readonly RenderSnapshot arrangement;
-    Lane[] lanes;
+    sealed record MixerState(ImmutableArray<Lane> Lanes,bool SuppressMidi);
+    MixerState mixer;
+    readonly int trackCount;
     readonly int length;
     int cursor;
+    readonly MidiRenderer midi;
+    internal int ActiveVoices => midi?.Active ?? 0;
+    internal void StopVoices() => midi?.Stop();
     // Single UI producer packs generation and target into one atomic word.
     // The render thread returns clock anchors through a bounded SPSC queue.
     readonly record struct Anchor(long Request,long Submitted);
@@ -35,25 +41,34 @@ sealed class Blocks : ISampleProvider {
         arrangement=mix.Plan ?? new ProjectModel(mix).Compile();
         length=ProjectModel.PlaybackFrames(arrangement.Frames);
         if(start<0 || start>=length) throw new InvalidDataException("出力する音声がありません。");
+        if(!arrangement.Events.IsEmpty) midi=new MidiRenderer(arrangement,start);
         cursor=start;
         request=applied=start;
         audible=new Anchor(start,0);
+        trackCount=mix.Count;
         Publish(mix);
+        midi?.InitializeLevel(mixer.SuppressMidi);
+        var lanes=mixer.Lanes;
         levels=new Level[lanes.Length];
         for(int i=0;i<lanes.Length;i++)
             levels[i]=new Level{Left=lanes[i].L,L=lanes[i].L,Right=lanes[i].R,R=lanes[i].R};
     }
     public void Publish(Mix mix) {
-        if(levels!=null && levels.Length!=arrangement.Regions.Length) throw new InvalidOperationException("Track count changed");
-        bool solo=mix.Exists(t=>t.Solo);
-        var snapshot=new Lane[arrangement.Regions.Length];
-        for(int i=0;i<snapshot.Length;i++) {
-            var t=mix[arrangement.Regions[i].Track];
-            float scale=t.Mute || (solo && !t.Solo) ? 0 : t.Gain/(10000f*32768);
-            snapshot[i]=new Lane(
-                scale*Math.Min(100,100-t.Pan),scale*Math.Min(100,100+t.Pan));
+        if(mix.Count!=trackCount) throw new InvalidOperationException("Track count changed");
+        bool solo=false;
+        foreach(var track in mix) {
+            if(track.Gain is <0 or >200 || track.Pan is <-100 or >100)
+                throw new InvalidDataException("Invalid mixer level");
+            solo|=track.Solo;
         }
-        Volatile.Write(ref lanes,snapshot);
+        var snapshot=ImmutableArray.CreateBuilder<Lane>(arrangement.Regions.Length);
+        foreach(var region in arrangement.Regions) {
+            var t=mix[region.Track];
+            float scale=t.Mute || (solo && !t.Solo) ? 0 : t.Gain/(10000f*32768);
+            snapshot.Add(new Lane(
+                scale*Math.Min(100,100-t.Pan),scale*Math.Min(100,100+t.Pan)));
+        }
+        Volatile.Write(ref mixer,new MixerState(snapshot.MoveToImmutable(),solo));
     }
     public void Seek(int frame) {
         long generation=unchecked((Volatile.Read(ref request)>>32)+1);
@@ -80,6 +95,7 @@ sealed class Blocks : ISampleProvider {
         // If the UI stalls, keep rendering. Never overwrite an unread anchor.
         if(latest!=applied && next!=Volatile.Read(ref head)) {
             cursor=(int)latest;
+            midi?.Seek(cursor);
             applied=latest;
             fromL=lastL;
             fromR=lastR;
@@ -89,7 +105,8 @@ sealed class Blocks : ISampleProvider {
         }
         buffer.Clear();
         int frames=Math.Min(buffer.Length/2,length-cursor);
-        var snapshot=Volatile.Read(ref lanes);
+        var state=Volatile.Read(ref mixer);
+        var snapshot=state.Lanes;
         for(int j=0;j<snapshot.Length;j++) {
             var lane=snapshot[j];
             ref var level=ref levels[j];
@@ -115,6 +132,7 @@ sealed class Blocks : ISampleProvider {
                 buffer[2*i+1]+=level.Right*gain*region.Source.Sample(index,1);
             }
         }
+        midi?.Add(buffer,frames,state.SuppressMidi);
         for(int i=0;i<buffer.Length/2;i++) {
             lastL=Math.Clamp(buffer[2*i],-1f,32767f/32768);
             lastR=Math.Clamp(buffer[2*i+1],-1f,32767f/32768);

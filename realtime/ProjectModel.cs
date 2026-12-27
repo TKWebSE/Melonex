@@ -6,14 +6,17 @@ using System.Linq;
 using Dtm.Editing;
 using Dtm.MidiDomain;
 
-readonly record struct ScheduledNote(Note Note,long Start,long End);
+readonly record struct ScheduledNote(int Id,Note Note,long Start,long End) {
+    public int Track => 0; // one type-0 SMF track
+    public int Channel => Note.Channel;
+}
 readonly record struct Source(int Channels,ImmutableArray<byte> Data) {
     public long Frames => Data.Length/(2*Channels);
     public short Sample(long frame,int channel) =>
         BitConverter.ToInt16(Data.AsSpan(checked((int)(frame*2*Channels))+2*(channel%Channels),2));
 }
 readonly record struct Region(Clip Clip,int Track,Source Source);
-sealed record RenderSnapshot(long Frames,ImmutableArray<Region> Regions,ImmutableArray<ScheduledNote> Events);
+sealed record RenderSnapshot(long Frames,ImmutableArray<Region> Regions,ImmutableArray<ScheduledNote> Events,TempoMap Tempo);
 
 // Only the editor mutates the timeline. Freeze source bytes once per session.
 sealed class ProjectModel {
@@ -21,12 +24,26 @@ sealed class ProjectModel {
     public static int PlaybackFrames(long frames) =>
         frames is >=0 and <=PlaybackLimit ? (int)frames : throw new InvalidDataException("Playback timeline too long");
     public readonly Timeline Audio=new(48000);
-    public readonly TempoMap Tempo;
+    public TempoMap Tempo { get; private set; }
+    public Meter Meter { get; private set; }=new(4,4);
+    public int SkippedMetaEvents { get; private set; }
+    public void ReplaceMidi(TempoMap map,Note[] notes,Meter meter=null,int skipped=0) {
+        meter??=new Meter(4,4);
+        meter.TicksPerBar(map.Ppq);
+        if(skipped<0 || skipped>SmfReader.MaxEvents) throw new InvalidDataException("MIDI meta count");
+        if(map.SampleRate!=48000 || notes.Length>65536) throw new InvalidDataException("MIDI 上限を超えています。");
+        Tempo=map;
+        Meter=meter;
+        SkippedMetaEvents=skipped;
+        Notes.Clear();
+        Notes.AddRange(notes);
+    }
+    public RenderSnapshot PlanForMix() => Custom || Edited || Notes.Count!=0 ? Compile() : null;
     public readonly List<Note> Notes=new();
     readonly Dictionary<string,Source> sources=new();
     readonly Dictionary<string,int> tracks=new();
     readonly int baseline;
-    public long Frames => Audio.Length;
+    public long Frames => Notes.Count==0 ? Audio.Length : Compile().Frames;
     public bool Edited => Audio.EvictedCount+Audio.UndoCount>baseline;
     public bool Undo() => Edited && Audio.Undo();
     public readonly bool Custom;
@@ -69,14 +86,16 @@ sealed class ProjectModel {
             regions.Add(new Region(clip,track,source));
         }
         if(Notes.Count>65536) throw new InvalidDataException("Event limit");
+        long length=Audio.Length;
         var events=ImmutableArray.CreateBuilder<ScheduledNote>();
         foreach(var note in Notes.OrderBy(n=>n?.StartTick)) {
             if(note==null) throw new InvalidDataException("Missing note");
             long start=Tempo.TickToFrame(note.StartTick);
             long end=Math.Max(checked(start+1),Tempo.TickToFrame(note.EndTick));
             if(end>Audio.MaxEnd) throw new InvalidDataException("Note outside timeline");
-            events.Add(new ScheduledNote(note,start,end));
+            length=Math.Max(length,checked(end+MidiRenderer.Tail));
+            events.Add(new ScheduledNote(events.Count,note,start,end));
         }
-        return new RenderSnapshot(Frames,regions.ToImmutable(),events.ToImmutable());
+        return new RenderSnapshot(length,regions.ToImmutable(),events.ToImmutable(),Tempo);
     }
 }

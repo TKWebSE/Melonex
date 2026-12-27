@@ -8,7 +8,7 @@ using Dtm.MidiDomain;
 
 // Little endian, embedded PCM only. Neither display names nor IDs are paths.
 static class Dtm2 {
-    const int Magic=0x324d5444, Version=1;
+    const int Magic=0x324d5444, Version=2;
     static readonly UTF8Encoding Utf8=new(false,true);
     static void Check(bool ok) {
         if(!ok) throw new InvalidDataException("DTM2 の形式、範囲または検査値が不正です。");
@@ -41,6 +41,8 @@ static class Dtm2 {
     }
     static void Validate(RenderSnapshot plan,int tracks) {
         ProjectModel.PlaybackFrames(plan.Frames);
+        // Use the playback allocator itself before publishing or replacing a project.
+        if(!plan.Events.IsEmpty) _=new MidiRenderer(plan,0);
         Check(plan.Regions.Length<=128 && (tracks==0)==plan.Regions.IsEmpty &&
             plan.Regions.Sum(x=>x.Clip.Length)<=ProjectModel.PlaybackLimit);
     }
@@ -50,6 +52,9 @@ static class Dtm2 {
         using var w=new BinaryWriter(stream,Utf8,true);
         w.Write(Magic); w.Write(Version); w.Write(new byte[32]);
         w.Write(48000); w.Write(model.Tempo.Ppq);
+        model.Meter.TicksPerBar(model.Tempo.Ppq);
+        w.Write(model.Meter.Numerator); w.Write(model.Meter.Denominator);
+        w.Write(model.SkippedMetaEvents);
         var points=model.Tempo.GetPoints();
         w.Write(points.Length);
         foreach(var p in points) { w.Write(p.Tick); w.Write(p.MicrosecondsPerQuarter); }
@@ -103,12 +108,17 @@ static class Dtm2 {
         CheckPath(path);
         using var stream=File.OpenRead(path);
         using var r=new BinaryReader(stream,Utf8);
-        Check(stream.Length<=Mix.Limit+4*1024*1024 && r.ReadInt32()==Magic && r.ReadInt32()==Version);
+        Check(stream.Length<=Mix.Limit+4*1024*1024 && r.ReadInt32()==Magic);
+        int version=r.ReadInt32();
+        Check(version is 1 or Version);
         var hash=r.ReadBytes(32);
         Check(hash.AsSpan().SequenceEqual(SHA256.HashData(stream)));
         stream.Position=40;
         Check(r.ReadInt32()==48000);
         int ppq=r.ReadInt32();
+        var meter=version==1 ? new Meter(4,4) : new Meter(r.ReadInt32(),r.ReadInt32());
+        meter.TicksPerBar(ppq);
+        int skipped=version==1 ? 0 : Count(r,SmfReader.MaxEvents);
         var points=new TempoPoint[Count(r,65536)];
         for(int i=0;i<points.Length;i++) points[i]=new TempoPoint(r.ReadInt32(),r.ReadInt32());
         var tempo=new TempoMap(ppq,48000,points);
@@ -136,10 +146,10 @@ static class Dtm2 {
         for(int i=0;i<clips.Length;i++) clips[i]=ReadClip(r);
         Check(stream.Position==stream.Length);
         var model=new ProjectModel(mix,tempo,clips);
-        model.Notes.AddRange(notes);
+        model.ReplaceMidi(tempo,notes,meter,skipped);
         var plan=model.Compile();
         Validate(plan,mix.Count);
-        if(model.Custom) mix.Plan=plan;
+        if(model.Custom || !plan.Events.IsEmpty) mix.Plan=plan;
         return (mix,model);
     }
 

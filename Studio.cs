@@ -311,7 +311,7 @@ sealed partial class Studio : Form {
             Safe(()=>Edit(key==(Keys.Control|Keys.Z)?"undo":"redo"));
             return true;
         }
-        if(ActiveControl==clips && key==Keys.Space) return base.ProcessCmdKey(ref msg,key);
+        if(ActiveControl is ComboBox && key==Keys.Space) return base.ProcessCmdKey(ref msg,key);
 #endif
         if(key==Keys.Space && !(ActiveControl is ButtonBase) && !(ActiveControl is NumericUpDown)) { Safe(Toggle); return true; }
         if(key==(Keys.Control|Keys.S)) { Safe(()=>Save(false,false)); return true; }

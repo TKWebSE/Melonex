@@ -271,6 +271,7 @@ static class Checks {
             Ramps();
             IntegrationChecks.Run();
             StorageChecks.Run();
+            MidiPlaybackChecks.Run();
             Buffered();
             ConcurrentSeeks();
             Load();

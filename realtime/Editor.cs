@@ -26,6 +26,7 @@ sealed partial class Studio {
     }
     void SetupEditor(FlowLayoutPanel bar) {
         actions=bar;
+        SetupMidi();
         var tools=new FlowLayoutPanel{Dock=DockStyle.Top,Height=48};
         Controls.Add(tools);
         tools.SendToBack();
@@ -42,11 +43,12 @@ sealed partial class Studio {
     void RebuildModel() {
         var previous=model;
         model=new ProjectModel(mix,previous?.Tempo);
-        if(previous!=null) model.Notes.AddRange(previous.Notes);
-        mix.Plan=null;
+        if(previous!=null) model.ReplaceMidi(previous.Tempo,previous.Notes.ToArray(),previous.Meter,previous.SkippedMetaEvents);
+        mix.Plan=model.PlanForMix();
     }
     void RefreshChoices() {
         if(model==null) RebuildModel();
+        RefreshMidi();
         clips.Items.Clear();
         foreach(var c in model.Audio.Clips.OrderBy(x=>x.TrackId).ThenBy(x=>x.Start))
             clips.Items.Add(new Choice(c));
@@ -81,7 +83,7 @@ sealed partial class Studio {
             case "redo": if(!timeline.Redo()) return; break;
             default: throw new ArgumentException(nameof(command));
         }
-        mix.Plan=Arranged ? model.Compile() : null;
+        mix.Plan=model.PlanForMix();
         dirty=true;
         RefreshTracks();
         foreach(Choice item in clips.Items)
