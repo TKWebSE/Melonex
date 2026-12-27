@@ -180,7 +180,7 @@ static class IntegrationChecks {
             panel.Controls.OfType<ComboBox>().Single().Focus();
             Check(!ui.ClipKeys,"combo focus");
             var row=ui.Controls.OfType<FlowLayoutPanel>().Single(p=>p.AutoScroll).Controls[0];
-            row.Controls.OfType<NumericUpDown>().First().Focus();
+            row.Controls.OfType<StudioMixerControl>().First().Focus();
             Check(!ui.ClipKeys,"numeric focus");
             var bar=ui.Controls.OfType<FlowLayoutPanel>().Single(p=>p.Controls.Cast<Control>().Any(b=>b.Text=="保存"));
             bool Enabled(string label)=>bar.Controls.Cast<Control>().Single(b=>b.Text==label).Enabled;
