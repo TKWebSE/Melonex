@@ -29,7 +29,10 @@ sealed class ProjectModel {
     public long Frames => Audio.Length;
     public bool Edited => Audio.EvictedCount+Audio.UndoCount>baseline;
     public bool Undo() => Edited && Audio.Undo();
-    public ProjectModel(Mix mix,TempoMap tempo=null) {
+    public readonly bool Custom;
+    public int AssetCount => sources.Count;
+    public Source Asset(int index) => sources["S"+(index+1)];
+    public ProjectModel(Mix mix,TempoMap tempo=null,Clip[] restored=null) {
         Tempo=tempo ?? new TempoMap(960,48000,new[]{TempoPoint.FromBpm(0,120)});
         if(Tempo.SampleRate!=48000) throw new InvalidDataException("Tempo sample rate");
         long bytes=0;
@@ -42,7 +45,17 @@ sealed class ProjectModel {
             string track="T"+(i+1),source="S"+(i+1);
             sources.Add(source,new Source(t.Channels,ImmutableArray.CreateRange(t.Audio)));
             tracks.Add(track,i);
-            Audio.Add(new Clip("C"+(i+1),track,source,t.Frames,0,0,t.Frames));
+            if(restored==null) Audio.Add(new Clip("C"+(i+1),track,source,t.Frames,0,0,t.Frames));
+        }
+        if(restored!=null) {
+            foreach(var c in restored) Audio.Add(c);
+            Custom=restored.Length!=mix.Count;
+            for(int i=0;i<mix.Count;i++) {
+                var c=restored.SingleOrDefault(x=>x.Id=="C"+(i+1));
+                if(c==null || c.TrackId!="T"+(i+1) || c.SourceId!="S"+(i+1) ||
+                   c.Start!=0 || c.Offset!=0 || c.Length!=mix[i].Frames ||
+                   c.Gain!=1 || c.FadeIn!=0 || c.FadeOut!=0) Custom=true;
+            }
         }
         baseline=Audio.UndoCount;
     }

@@ -8,7 +8,7 @@ using Dtm.Editing;
 sealed partial class Studio {
     readonly ComboBox clips=new(){Width=258,DropDownStyle=ComboBoxStyle.DropDownList};
     ProjectModel model;
-    bool Arranged => model?.Edited==true;
+    bool Arranged => model!=null && (model.Edited || model.Custom);
     const long UiLimit=ProjectModel.PlaybackLimit;
     sealed record Choice(Clip Item) {
         public override string ToString() => $"{Item.TrackId}  {Item.Start/48000.0:F3} – {Item.End/48000.0:F3} 秒";
@@ -19,10 +19,10 @@ sealed partial class Studio {
     void UpdateActions() {
         bool ready=!player.Pending && clips.SelectedItem!=null;
         split.Enabled=trim.Enabled=move.Enabled=ready;
-        undo.Enabled=ready && Arranged;
+        undo.Enabled=ready && model.Edited;
         redo.Enabled=ready && model.Audio.RedoCount>0;
         foreach(Control b in actions.Controls)
-            if(b.Text is "＋ WAV" or "保存" or "別名保存") b.Enabled=!Arranged;
+            if(b.Text=="＋ WAV") b.Enabled=!Arranged;
     }
     void SetupEditor(FlowLayoutPanel bar) {
         actions=bar;
@@ -37,10 +37,12 @@ sealed partial class Studio {
         redo=ButtonFor(tools,"やり直す",()=>Edit("redo"));
     }
     void RequirePlain() {
-        if(Arranged) throw new InvalidOperationException("クリップ編集中はDTM1保存・素材の追加削除ができません。WAV出力か全編集の取り消しを選んでください。");
+        if(Arranged) throw new InvalidOperationException("配置のあるプロジェクトでは素材を追加・削除できません。");
     }
     void RebuildModel() {
-        model=new ProjectModel(mix);
+        var previous=model;
+        model=new ProjectModel(mix,previous?.Tempo);
+        if(previous!=null) model.Notes.AddRange(previous.Notes);
         mix.Plan=null;
     }
     void RefreshChoices() {

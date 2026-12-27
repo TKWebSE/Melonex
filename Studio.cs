@@ -75,10 +75,6 @@ sealed partial class Studio : Form {
     }
     bool CanLeave() {
         if(!dirty) return true;
-#if M15
-        if(Arranged) return MessageBox.Show(this,"クリップ配置は保存できません。「いいえ」で戻り、WAV出力で音声を残せます。\n未保存の編集をすべて破棄しますか？","DTM",
-            MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)==DialogResult.Yes;
-#endif
         var choice=MessageBox.Show(this,"変更を保存しますか？\n「いいえ」で変更を破棄します。","DTM",
             MessageBoxButtons.YesNoCancel,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button3);
         return ResolveChanges(choice,()=>Save(false,false));
@@ -89,15 +85,37 @@ sealed partial class Studio : Form {
 #endif
         Stop(); mix=next; file=path; frame=0; dirty=false;
 #if M15
+        model=null;
         RebuildModel();
 #endif
         RefreshTracks();
     }
+#if M15
+    internal void OpenFile(string path) {
+        if(!string.Equals(Path.GetExtension(path),".dtm2",StringComparison.OrdinalIgnoreCase)) {
+            ResetMix(Project.Load(path),null);
+            dirty=true;
+            UpdateTime();
+            return;
+        }
+        var loaded=Dtm2.Load(path);
+        Stop();
+        mix=loaded.Mix; model=loaded.Model; file=path;
+        frame=0; dirty=false; fault=null;
+        RefreshTracks();
+    }
+#endif
     void Open() {
         Stop();
+#if M15
+        using(var d=new OpenFileDialog{Filter="DTM2 / DTM1|*.dtm2;*.dtm"}) {
+            if(d.ShowDialog(this)==DialogResult.OK && CanLeave()) OpenFile(d.FileName);
+        }
+#else
         using(var d=new OpenFileDialog{Filter="DTM|*.dtm"}) {
             if(d.ShowDialog(this)==DialogResult.OK && CanLeave()) ResetMix(Project.Load(d.FileName),d.FileName);
         }
+#endif
     }
     void Import() {
 #if M15
@@ -115,15 +133,23 @@ sealed partial class Studio : Form {
             RefreshTracks();
         }
     }
-    internal bool Save(bool export,bool choose) {
 #if M15
-        if(!export) RequirePlain();
+    internal Func<string> PickProjectPath;
 #endif
+    internal bool Save(bool export,bool choose) {
         if(!export && !choose && !dirty && file!=null && File.Exists(file)) return true;
         Stop();
         string path=file;
         if(choose || path==null) {
+#if M15
+            if(!export && PickProjectPath!=null) {
+                path=PickProjectPath();
+                if(path==null) return false;
+            } else
+            using(var d=new SaveFileDialog{Filter=export?"WAV|*.wav":"DTM2|*.dtm2",OverwritePrompt=false}) {
+#else
             using(var d=new SaveFileDialog{Filter=export?"WAV|*.wav":"DTM|*.dtm",OverwritePrompt=false}) {
+#endif
                 if(d.ShowDialog(this)!=DialogResult.OK) return false;
                 path=d.FileName;
             }
@@ -132,7 +158,12 @@ sealed partial class Studio : Form {
         if(replace && MessageBox.Show(this,path+"\n既存のファイルを置き換えますか？","DTM",
             MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)
             return false;
+#if M15
+        if(!export) Dtm2.Save(path,mix,model,replace);
+        else Project.Save(path,mix,true,false);
+#else
         Project.Save(path,mix,export,replace);
+#endif
         if(!export) { dirty=false; file=path; }
         UpdateTime();
         return true;
@@ -207,7 +238,7 @@ sealed partial class Studio : Form {
             Path.GetFileName(file)??"新規",dirty?"* 未保存":"");
 #if M15
         UpdateActions();
-        Text=(Arranged?"DTM   /   クリップ編集中・WAV出力のみ   /   ":"DTM   /   ")+(fault ?? player.Status)+(player.Pending?"   シーク待機中":"");
+        Text=(Arranged?"DTM   /   クリップ配置・DTM2保存対応   /   ":"DTM   /   ")+(fault ?? player.Status)+(player.Pending?"   シーク待機中":"");
         foreach(Control row in lanes.Controls)
             foreach(Control child in row.Controls)
                 if(child is Panel) child.Invalidate();
