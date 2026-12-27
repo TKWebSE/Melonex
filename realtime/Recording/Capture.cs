@@ -18,11 +18,12 @@ sealed class MockCapture(int channels=2) : ICapture {
     public WaveFormat Format { get; init; }=new(48000,16,channels);
     Action<ReadOnlySpan<byte>,AudioClientBufferFlags> data;
     Action<Exception> disconnect;
-    public Action OnStop,OnDispose;
+    public Action OnStart,OnStop,OnDispose;
     public volatile bool Disposed;
     public void Start(Action<ReadOnlySpan<byte>,AudioClientBufferFlags> block,Action<Exception> lost) {
         data=block;
         disconnect=lost;
+        OnStart?.Invoke();
     }
     public void Feed(byte[] pcm,AudioClientBufferFlags flags=AudioClientBufferFlags.None)=>data(pcm,flags);
     public void Lose()=>disconnect(new IOException("Mock disconnected"));
@@ -34,12 +35,31 @@ sealed record Endpoint(string Id,string Name) {
     public override string ToString()=>Name;
 }
 
+// NAudio.Wasapi 3.4.0 StartRecording initializes synchronously, then starts the
+// capture thread. Its catch path resets CaptureState.Stopped and rethrows before
+// the capture worker starts; a RecordingStopped event is not promised on that path.
+// Keep the notification requirement after a successful launch, not just an attempt.
+// Session still owns all disposal and quarantines any failed/uncertain cleanup.
+sealed class CaptureStartFence {
+    bool started;
+    internal void Start(Action launch) {
+        if(started) throw new InvalidOperationException("入力は開始済みです");
+        launch();
+        started=true;
+    }
+    internal void Stop(Action request,Task signal,int milliseconds) {
+        if(!started) return;
+        request();
+        WindowsInput.RequireNotification(signal,milliseconds);
+    }
+}
+
 sealed class WindowsInput : ICapture {
     readonly MMDevice device;
     readonly WasapiRecorder input;
     readonly TaskCompletionSource finished=new(TaskCreationOptions.RunContinuationsAsynchronously);
     volatile bool stopping;
-    bool started;
+    readonly CaptureStartFence startFence=new();
     public static List<Endpoint> List() {
         using var api=new MMDeviceEnumerator();
         var result=new List<Endpoint>();
@@ -66,14 +86,13 @@ sealed class WindowsInput : ICapture {
                     lost(e.Exception ?? new IOException("入力が停止しました"));
             } finally { finished.TrySetResult(); }
         };
-        started=true;
-        input.StartRecording();
+        startFence.Start(input.StartRecording);
     }
     public void Stop() {
-        if(!started) return;
-        stopping=true;
-        input.StopRecording();
-        RequireNotification(finished.Task,4000);
+        startFence.Stop(()=>{
+            stopping=true;
+            input.StopRecording();
+        },finished.Task,4000);
     }
     internal static void RequireNotification(Task signal,int milliseconds) {
         if(!signal.Wait(milliseconds)) throw new TimeoutException("RecordingStopped 未到達");

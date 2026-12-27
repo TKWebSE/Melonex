@@ -16,6 +16,78 @@ static class CaptureChecks {
         catch(IOException e) when(e.Message.Contains(message)) { return; }
         throw new Exception("Expected failure: "+message);
     }
+    // Synchronous launch failure is not a successful WASAPI launch. A stopped
+    // event is not expected, while successful launch still requires it.
+    static void StartFailuresAndCapacity(string dir,byte[] pcm) {
+        var failed=new CaptureStartFence();
+        Reject(()=>failed.Start(()=>throw new IOException("mock launch denied")),"mock launch denied");
+        bool stopRequested=false;
+        var never=new TaskCompletionSource();
+        failed.Stop(()=>stopRequested=true,never.Task,20);
+        Check(!stopRequested,"no stop notification after failed synchronous launch");
+        var active=new CaptureStartFence();
+        active.Start(()=>{});
+        var ended=new TaskCompletionSource();
+        active.Stop(()=>{stopRequested=true;ended.TrySetResult();},ended.Task,20);
+        Check(stopRequested,"successful launch needs stop request and notification");
+        var unknown=new CaptureStartFence();
+        unknown.Start(()=>{});
+        bool timeout=false;
+        try { unknown.Stop(()=>{},never.Task,20); }
+        catch(TimeoutException) { timeout=true; }
+        Check(timeout,"launched capture without completion must still fail");
+
+        var guard=new CaptureGuard();
+        var denied=new MockCapture{OnStart=()=>throw new IOException("mock launch denied")};
+        Reject(()=>new Session(denied,dir,2,0,100,guard:guard),"mock launch denied");
+        Check(denied.Disposed && !guard.Blocked,"failed start with proven cleanup permits another attempt");
+        var retry=new MockCapture();
+        var session=new Session(retry,dir,2,0,100,guard:guard);
+        Check(session.BufferCapacity==Session.DefaultCapacity && session.BufferCapacity==262144,"production ring size");
+        retry.Feed(pcm[..4]);
+        Check(session.Finish().Track.Audio.SequenceEqual(pcm[..4]) && !guard.Blocked,
+            "successful fresh attempt after synchronous failure");
+
+        var unclear=new CaptureGuard();
+        var uncertain=new MockCapture{
+            OnStart=()=>throw new IOException("failed start"),
+            OnDispose=()=>throw new IOException("failed cleanup")
+        };
+        Reject(()=>new Session(uncertain,dir,2,0,100,guard:unclear),"入力停止未確認");
+        Check(unclear.Blocked && !uncertain.Disposed,"uncertain cleanup remains quarantined");
+        Reject(()=>new Session(new MockCapture(),dir,2,0,100,guard:unclear),"入力停止未確認");
+        Console.WriteLine("PASS synchronous launch fence, retry only after proven cleanup, 262144-frame input buffer");
+    }
+
+    static void NoteOrientedMidiPolicy() {
+        // Both format 0 and 1 must reject unsupported channel/system events.
+        // A note-only approximation could misrepresent the original instrument,
+        // pedal or expression and therefore is not generated silently.
+        foreach(int format in new[]{0,1}) {
+            foreach(byte[] channelEvent in new byte[][]{
+                new byte[]{0,0xb0,64,127}, // CC sustain
+                new byte[]{0,0xc0,1},      // program change
+                new byte[]{0,0xe0,0,64},   // pitch bend
+                new byte[]{0,0xa0,60,30},  // poly pressure
+                new byte[]{0,0xd0,30},     // channel pressure
+                new byte[]{0,0xf0,0}       // SysEx
+            }) {
+                byte[] track=[..channelEvent,0,0xff,0x2f,0];
+                byte[] smf=[77,84,104,100,0,0,0,6,0,(byte)format,0,1,1,224,
+                    77,84,114,107,0,0,0,(byte)track.Length,..track];
+                bool refused=false;
+                try { Studio.ReadNoteOrientedMidi(smf); }
+                catch(InvalidOperationException ex) {
+                    refused=ex.Message.Contains("ノート主体") &&
+                        ex.Message.Contains("既存の編集データは変更していません") &&
+                        ex.InnerException is InvalidDataException;
+                }
+                Check(refused,"clear note-oriented MIDI rejection for format "+format+" event "+channelEvent[1]);
+            }
+        }
+        Console.WriteLine("PASS SMF 0/1 strict note-oriented policy: 12 unsupported events rejected with explanation");
+    }
+
     static void StopFailures(string dir,byte[] pcm) {
         foreach(string mode in new[]{"missing","stop","dispose","hung"}) {
             var guard=new CaptureGuard();
@@ -101,7 +173,7 @@ static class CaptureChecks {
             0,255,3,1,65, 0,144,69,40, 131,96,128,69,0, 0,255,47,0,
             77,84,114,107,0,0,0,18,
             0,255,3,1,66, 0,145,69,40, 131,96,129,69,0, 0,255,47,0];
-        var parsed=Dtm.MidiDomain.SmfMultiTrackReader.Read(smf);
+        var parsed=Studio.ReadNoteOrientedMidi(smf);
         Check(parsed.GetNotes().Select(n=>n.TrackIndex).SequenceEqual(new[]{1,2}),"source tracks");
         string path=Path.Combine(dir,"fixture.mid");
         File.WriteAllBytes(path,smf);
@@ -154,6 +226,8 @@ static class CaptureChecks {
                 else Check(!File.Exists(s.PathName),"no invalid publication");
             }
             Check(folder.GetFiles("*.tmp").Length==5,"recovery candidates");
+            StartFailuresAndCapacity(dir,pcm);
+            NoteOrientedMidiPolicy();
             StopFailures(dir,pcm);
             var gap=new MockCapture();
             var interrupted=new Session(gap,dir,2,0,32);
