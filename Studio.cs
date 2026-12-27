@@ -16,6 +16,11 @@ sealed partial class Studio : Form {
     string file;
 #if M15
     string fault;
+    readonly Label header=new Label{Dock=DockStyle.Top,Height=44,TextAlign=ContentAlignment.MiddleLeft,
+        Text="DTM  /  STUDIO    ・    オーディオワークスペース",AutoEllipsis=true};
+    readonly Label notice=new Label{Dock=DockStyle.Bottom,Height=48,TextAlign=ContentAlignment.MiddleLeft};
+    readonly ToolTip help=new ToolTip();
+    bool resizingLanes;
     internal Studio(Player output=null) {
         if(output!=null) player=output;
 #else
@@ -28,6 +33,32 @@ sealed partial class Studio : Form {
         var bar=new FlowLayoutPanel{Dock=DockStyle.Top,Height=54};
         Controls.AddRange(new Control[]{lanes,seek,status,bar});
 #if M15
+        // Native WinForms typography and per-monitor scaling; palette from DESIGN.md.
+        AutoScaleMode=AutoScaleMode.Dpi;
+        ClientSize=new Size(1200,720);
+        MinimumSize=new Size(940,620);
+        BackColor=StudioTheme.Canvas; ForeColor=StudioTheme.Text;
+        lanes.BackColor=StudioTheme.Canvas; lanes.ForeColor=StudioTheme.Text;
+        lanes.Padding=new Padding(StudioTheme.S8);
+        lanes.AccessibleName="オーディオトラック一覧";
+        lanes.ClientSizeChanged+=(o,e)=>ResizeLanes();
+        seek.BackColor=StudioTheme.Surface;
+        seek.AccessibleName="再生位置（フレーム）";
+        status.Height=40;
+        status.Padding=new Padding(StudioTheme.S12,0,StudioTheme.S12,0);
+        status.BackColor=StudioTheme.Surface;
+        status.Font=new Font(Font.FontFamily,12,FontStyle.Bold);
+        status.AutoEllipsis=true;
+        status.AccessibleName="再生位置・プロジェクト状態";
+        header.BackColor=StudioTheme.Canvas; header.ForeColor=StudioTheme.Text;
+        header.Padding=new Padding(StudioTheme.S16,0,StudioTheme.S16,0);
+        header.Font=new Font(Font.FontFamily,14,FontStyle.Bold);
+        notice.BackColor=StudioTheme.Surface; notice.ForeColor=StudioTheme.Secondary;
+        notice.Padding=new Padding(StudioTheme.S12,0,StudioTheme.S12,0);
+        notice.AccessibleName="状態・キーボード操作・安全上の注意";
+        Controls.Add(notice);
+        notice.SendToBack();
+        StudioTheme.Strip(bar,"プロジェクト",StudioTheme.Secondary,88);
         SetupEditor(bar);
 #endif
         ButtonFor(bar,"新規",()=>{ if(CanLeave()) ResetMix(new Mix(),null); });
@@ -36,8 +67,17 @@ sealed partial class Studio : Form {
         ButtonFor(bar,"保存",()=>Save(false,false));
         ButtonFor(bar,"別名保存",()=>Save(false,true));
         ButtonFor(bar,"WAV 出力",()=>Save(true,true));
+#if M15
+        bar.Controls.Add(StudioTheme.Section("再生操作",StudioTheme.Accent,72));
+#endif
         ButtonFor(bar,"先頭",()=>Jump(0));
         ButtonFor(bar,"再生 / 停止",Toggle);
+#if M15
+        bar.SendToBack();
+        Controls.Add(header);
+        header.SendToBack();
+        FormClosed+=(o,e)=>help.Dispose();
+#endif
         seek.Scroll+=(o,e)=>Safe(()=>Jump(seek.Value));
 #if M15
         timer.Tick+=(o,e)=>Poll();
@@ -66,6 +106,11 @@ sealed partial class Studio : Form {
         var b=new Button{Text=text,Width=102,Height=38,FlatStyle=FlatStyle.Flat,
             BackColor=Color.FromArgb(37,58,77)};
         b.FlatAppearance.BorderSize=0;
+#if M15
+        b.Height=StudioTheme.ControlHeight;
+        b.Width=text=="再生 / 停止" ? 116 : text=="録音…" ? 76 : 92;
+        StudioTheme.Action(b,primary:text=="再生 / 停止",destructive:text=="録音…" || text=="削除" || text=="MIDI 削除");
+#endif
         b.Click+=(o,e)=>Safe(action);
         panel.Controls.Add(b);
         return b;
@@ -233,10 +278,16 @@ sealed partial class Studio : Form {
         if(!seek.Capture || !player.Running)
 #endif
             seek.Value=Math.Min(frame,seek.Maximum);
-        status.Text=String.Format("   {0}    {1:F2} / {2:F2} 秒     |     {3}   {4}      Space 再生/停止（ボタン・入力欄以外）    Ctrl+S 保存",
-            player.Running?"再生中":"停止",frame/48000.0,mix.Frames/48000.0,
-            Path.GetFileName(file)??"新規",dirty?"* 未保存":"");
 #if M15
+        status.Text=$"{(player.Running ? "▶ 再生中" : "■ 停止")}   {frame/48000.0:F2} / {mix.Frames/48000.0:F2} 秒     |     {mix.Count:00} トラック   |   {Path.GetFileName(file)??"新規"}   {(dirty?"● 未保存":file==null?"変更なし":"保存済み")}";
+        status.ForeColor=player.Running ? StudioTheme.Accent : StudioTheme.Text;
+        string banner=InputBlocked
+            ? "入力停止未確認・録音無効。Windowsのマイクを確認し、保存後に終了してください。"
+            : fault ?? (player.Pending ? "シーク待機中・位置変更を反映中" : "Space 再生/停止（ボタン・入力欄以外）  ・  Ctrl+S 保存  ・  Ctrl+Z / Y 編集を戻す・やり直す");
+        // Keep quarantine and output failures prominent even if the long title bar cannot fit.
+        notice.Text=banner;
+        notice.ForeColor=InputBlocked || fault!=null ? StudioTheme.Danger : StudioTheme.Secondary;
+        if(help.GetToolTip(notice)!=banner) help.SetToolTip(notice,banner);
         UpdateActions();
         Text=(InputBlocked?"入力停止未確認・録音無効 / Windowsのマイクを確認し保存後に終了 / ":"")+
             (Arranged?"DTM   /   クリップ配置・DTM2保存対応   /   ":"DTM   /   ")+(fault ?? player.Status)+(player.Pending?"   シーク待機中":"");
@@ -244,9 +295,38 @@ sealed partial class Studio : Form {
             foreach(Control child in row.Controls)
                 if(child is Panel) child.Invalidate();
 #else
+        status.Text=String.Format("   {0}    {1:F2} / {2:F2} 秒     |     {3}   {4}      Space 再生/停止（ボタン・入力欄以外）    Ctrl+S 保存",
+            player.Running?"再生中":"停止",frame/48000.0,mix.Frames/48000.0,
+            Path.GetFileName(file)??"新規",dirty?"* 未保存":"");
         lanes.Invalidate(true);
 #endif
     }
+#if M15
+    void ResizeLanes() {
+        if(resizingLanes) return;
+        resizingLanes=true;
+        try {
+        int available=Math.Max(StudioTheme.Px(lanes,820),lanes.ClientSize.Width-lanes.Padding.Horizontal-SystemInformation.VerticalScrollBarWidth-StudioTheme.Px(lanes,8));
+        foreach(Control c in lanes.Controls) {
+            if(c is not FlowLayoutPanel row) continue;
+            row.Width=available;
+            // The waveform owns all spare horizontal space. On very narrow/high-DPI
+            // layouts the track list can scroll horizontally rather than hiding controls.
+            Panel wave=null;
+            int used=row.Padding.Horizontal;
+            foreach(Control child in row.Controls) {
+                if(child is Panel p && p.Name=="waveform") { wave=p; used+=p.Margin.Horizontal; }
+                else used+=child.Width+child.Margin.Horizontal;
+            }
+            if(wave!=null) {
+                int minimum=StudioTheme.Px(row,160);
+                if(row.Width<used+minimum) row.Width=used+minimum;
+                wave.Width=Math.Max(minimum,row.Width-used);
+            }
+        }
+        } finally { resizingLanes=false; }
+    }
+#endif
     void RefreshTracks() {
 #if M15
         RefreshChoices();
@@ -255,6 +335,14 @@ sealed partial class Studio : Form {
         int length=mix.Frames;
         seek.Maximum=Math.Max(1,length);
         frame=Math.Min(frame,length);
+#if M15
+        if(mix.Count==0) {
+            var empty=new Label{Text="オーディオトラックがありません。  ＋ WAV または MIDI 読込 で素材を追加してください。\nMIDIだけのプロジェクトもここから再生できます。",ForeColor=StudioTheme.Secondary,
+                Width=StudioTheme.Px(lanes,780),Height=StudioTheme.Px(lanes,64),Padding=new Padding(StudioTheme.S12),TextAlign=ContentAlignment.MiddleLeft};
+            lanes.Controls.Add(empty);
+        }
+        int trackNumber=0;
+#endif
         foreach(var t in mix) {
             var row=new FlowLayoutPanel{Width=866,Height=88,Padding=new Padding(6),
                 BackColor=Color.FromArgb(34,40,53)};
@@ -268,6 +356,25 @@ sealed partial class Studio : Form {
             mute.CheckedChanged+=(o,e)=>{t.Mute=mute.Checked; Changed();};
             solo.CheckedChanged+=(o,e)=>{t.Solo=solo.Checked; Changed();};
             var wave=new Panel{Width=203,Height=64,BackColor=BackColor};
+#if M15
+            row.BackColor=StudioTheme.Surface;
+            row.Width=880; row.Height=88; row.WrapContents=false;
+            row.Padding=new Padding(StudioTheme.S8);
+            row.Margin=new Padding(StudioTheme.S4);
+            name.Text=$"{++trackNumber:00}   {t.Name}\n{(t.Channels==2?"STEREO":"MONO")}   {t.Frames/48000.0:F2}秒";
+            name.AccessibleName=$"トラック {trackNumber}: {t.Name}";
+            name.Width=166; name.Height=64; name.TextAlign=ContentAlignment.MiddleLeft;
+            help.SetToolTip(name,t.Name);
+            StudioTheme.Input(gain,$"トラック {trackNumber} 音量");
+            StudioTheme.Input(pan,$"トラック {trackNumber} パン");
+            mute.ForeColor=solo.ForeColor=StudioTheme.Text;
+            mute.AccessibleName=$"トラック {trackNumber} 消音";
+            solo.AccessibleName=$"トラック {trackNumber} ソロ";
+            wave.Name="waveform";
+            wave.BackColor=StudioTheme.Field;
+            wave.AccessibleName=$"トラック {trackNumber} 波形（再生位置は上部スライダーでも変更可能）";
+            help.SetToolTip(wave,"波形をクリックしてシーク。上部スライダーはキーボードでも操作できます。");
+#endif
             int[] peaks=new int[203];
 #if M15
             Peaks(t,length,peaks);
@@ -278,6 +385,10 @@ sealed partial class Studio : Form {
                     peaks[x]=Math.Max(peaks[x],Math.Abs((int)BitConverter.ToInt16(t.Audio,2*(i*t.Channels+c))));
             }
 #endif
+#if M15
+            wave.Paint+=(o,e)=>StudioTheme.PaintWave(e.Graphics,wave.ClientRectangle,peaks,frame,length,t.Channels==2);
+            wave.MouseDown+=(o,e)=>Safe(()=>Jump(StudioTheme.FrameAt(e.X,wave.ClientSize.Width,length)));
+#else
             wave.Paint+=(o,e)=>{
                 for(int i=0;i<203;i++) if(peaks[i]>0)
                     e.Graphics.DrawLine(Pens.Turquoise,i,31-(int)(30*Math.Sqrt(peaks[i]/32768.0)),i,33+(int)(30*Math.Sqrt(peaks[i]/32768.0)));
@@ -285,6 +396,7 @@ sealed partial class Studio : Form {
                 e.Graphics.DrawLine(Pens.White,x,0,x,63);
             };
             wave.MouseDown+=(o,e)=>Safe(()=>Jump((int)(e.X*(long)length/203)));
+#endif
             row.Controls.AddRange(new Control[]{name,new Label{Text="音量%",Width=51},gain,
                 new Label{Text="パン",Width=40},pan,mute,solo,wave});
             var remove=ButtonFor(row,"削除",()=>{
@@ -299,9 +411,21 @@ sealed partial class Studio : Form {
             });
 #if M15
             remove.Enabled=!Arranged;
+            // Align labels and controls to the waveform's center line.
+            foreach(Control child in row.Controls) {
+                child.Margin=new Padding(StudioTheme.S4,
+                    StudioTheme.S4+Math.Max(0,(64-child.Height)/2),StudioTheme.S4,StudioTheme.S4);
+                if(child is Label label && child!=name) {
+                    label.ForeColor=StudioTheme.Secondary;
+                    label.TextAlign=ContentAlignment.MiddleCenter;
+                }
+            }
 #endif
             lanes.Controls.Add(row);
         }
+#if M15
+        ResizeLanes();
+#endif
         UpdateTime();
     }
     protected override bool ProcessCmdKey(ref Message msg,Keys key) {

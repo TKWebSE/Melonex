@@ -12,6 +12,9 @@ sealed partial class Studio {
 
     void SetupMidi() {
         var strip=new FlowLayoutPanel{Dock=DockStyle.Top,Height=46};
+        StudioTheme.Strip(strip,"MIDI / 音源",StudioTheme.Midi,88);
+        StudioTheme.Input(score,"MIDIと拍子・テンポ・音符情報");
+        score.Width=420;
         Controls.Add(strip);
         strip.SendToBack();
         ButtonFor(strip,"MIDI 読込",ImportMidi);
@@ -23,7 +26,7 @@ sealed partial class Studio {
                 SetMidi(model.Tempo,Array.Empty<Note>(),model.Meter,model.SkippedMetaEvents);
         });
         strip.Controls.Add(score);
-        strip.Controls.Add(new Label{Text="正弦波  /  最大64音",Width=160,Height=36,TextAlign=ContentAlignment.MiddleCenter});
+        strip.Controls.Add(StudioTheme.Section("正弦波 / 最大64音",StudioTheme.Secondary,156));
     }
 
     void ImportMidi() {

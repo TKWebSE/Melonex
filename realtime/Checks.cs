@@ -270,6 +270,7 @@ static class Checks {
             Reference();
             Ramps();
             IntegrationChecks.Run();
+            DesignChecks.Run();
             StorageChecks.Run();
             MidiPlaybackChecks.Run();
             CaptureChecks.Run();
