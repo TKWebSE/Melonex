@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Threading;
 using Dtm.SynthDomain;
 
 // One instance per playback/export. Construction and validation run off the
@@ -18,6 +19,12 @@ sealed class MidiRenderer {
     int ramp;
     public void InitializeLevel(bool muted) => level=target=muted?0:1;
     public int Active => synth.ActiveVoiceCount;
+    // Note events that could not be applied. Written by the render thread only.
+    int dropped;
+    public int Dropped => Volatile.Read(ref dropped);
+    // Keys whose latest note was dropped. Its release must not end another voice.
+    readonly bool[] skipped=new bool[16*128];
+    internal BasicSynth Synth => synth;
 
     public MidiRenderer(RenderSnapshot plan,int start) {
         commands=new Command[2*plan.Events.Length];
@@ -40,11 +47,23 @@ sealed class MidiRenderer {
         Seek(start);
     }
 
+    // The constructor already rejects plans that need more than 64 voices, so a
+    // failure here is unexpected. It runs on the output thread, where an exception
+    // would stop all audio: lose this one voice, count it and keep playing.
+    // Offline export checks Dropped and still fails (Blocks.WritePcm).
     void Start(ScheduledNote item) {
         var n=item.Note;
-        if(!synth.NoteOn(n.Pitch,n.Velocity,n.Channel))
-            throw new InvalidOperationException("MIDI voice admission failed");
+        bool admitted=synth.NoteOn(n.Pitch,n.Velocity,n.Channel);
+        skipped[n.Channel*128+n.Pitch]=!admitted;
+        if(!admitted) Drop();
     }
+    void Release(ScheduledNote item) {
+        var n=item.Note;
+        ref bool skip=ref skipped[n.Channel*128+n.Pitch];
+        if(skip) skip=false; // counted at its start
+        else if(!synth.NoteOff(n.Pitch,n.Channel)) Drop();
+    }
+    void Drop() => Volatile.Write(ref dropped,dropped+1);
     public void Stop() {
         synth.AllNotesOff();
         synth.Reset();
@@ -53,6 +72,7 @@ sealed class MidiRenderer {
     public void Seek(long frame) {
         synth.AllNotesOff();
         synth.Reset(frame);
+        Array.Clear(skipped);
         int lo=0,hi=commands.Length;
         while(lo<hi) {
             int mid=(lo+hi)/2;
@@ -80,10 +100,7 @@ sealed class MidiRenderer {
         while(done<frames) {
             while(next<commands.Length && commands[next].Frame==synth.Position) {
                 var command=commands[next++];
-                var n=command.Item.Note;
-                if(command.On) Start(command.Item);
-                else if(!synth.NoteOff(n.Pitch,n.Channel))
-                    throw new InvalidOperationException("Unmatched MIDI release");
+                if(command.On) Start(command.Item); else Release(command.Item);
             }
             int size=Math.Min(frames-done,mono.Length);
             if(next<commands.Length) size=(int)Math.Min(size,commands[next].Frame-synth.Position);

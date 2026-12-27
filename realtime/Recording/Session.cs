@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
@@ -19,7 +20,7 @@ sealed record Recorded(string Path,long Start,Track Track) {
         next.Add(Track);
         var clip=new Clip(Guid.NewGuid().ToString("N"),"T"+next.Count,"S"+next.Count,
             Track.Frames,Start,0,Track.Frames);
-        var model=new ProjectModel(next,old.Tempo,old.Audio.Clips.Append(clip).ToArray());
+        var model=new ProjectModel(next,old.Tempo,old.Audio.Clips.Append(clip).ToArray(),old);
         model.ReplaceMidi(old.Tempo,old.Notes.ToArray(),old.Meter,old.SkippedMetaEvents);
         next.Plan=model.Compile();
         return (next,model);
@@ -32,9 +33,10 @@ sealed class CaptureGuard {
     public const string Warning="入力停止未確認。マイクが動作中の可能性があります。録音を無効化しました。"+
         "Windows でマイクを無効化し、画面を閉じて作業を保存後にアプリを終了してください。"+
         "マイク表示が残る場合はタスク マネージャーで DTM15 の終了を確認してください。";
-    volatile ICapture isolated;
-    public bool Blocked=>isolated!=null;
-    public void Isolate(ICapture capture)=>isolated=capture;
+    readonly ConcurrentQueue<ICapture> isolated=new(); // never dequeued
+    internal int Isolated=>isolated.Count;
+    public bool Blocked=>!isolated.IsEmpty;
+    public void Isolate(ICapture capture)=>isolated.Enqueue(capture);
 }
 
 sealed class Session {
@@ -67,9 +69,11 @@ sealed class Session {
     public Session(ICapture capture,string folder,int channels,long start,long budget,int capacity=DefaultCapacity,CaptureGuard guard=null,int timeout=5000) {
         this.guard=guard ?? CaptureGuard.Hardware;
         this.timeout=timeout;
-        if(this.guard.Blocked) throw new IOException(CaptureGuard.Warning);
         input=capture;
         try {
+            // The caller has already opened this input. Refuse it inside the try so
+            // that the same bounded shutdown releases it; the isolated one is untouched.
+            if(this.guard.Blocked) throw new IOException("新しい入力は開始していません。");
             var f=input.Format;
             if(channels is not (1 or 2) || f.Encoding!=NAudio.Wave.WaveFormatEncoding.Pcm ||
                f.SampleRate!=48000 || f.BitsPerSample!=16 || f.Channels!=channels ||

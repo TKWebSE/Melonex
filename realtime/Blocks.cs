@@ -16,6 +16,8 @@ sealed class Blocks : ISampleProvider {
     int cursor;
     readonly MidiRenderer midi;
     internal int ActiveVoices => midi?.Active ?? 0;
+    internal int DroppedVoices => midi?.Dropped ?? 0;
+    internal MidiRenderer Midi => midi;
     internal void StopVoices() => midi?.Stop();
     // Single UI producer packs generation and target into one atomic word.
     // The render thread returns clock anchors through a bounded SPSC queue.
@@ -159,5 +161,8 @@ sealed class Blocks : ISampleProvider {
             foreach(float sample in block) writer.Write((short)MathF.Round(sample*32768));
             frames-=count;
         }
+        // Playback may lose a voice and go on; a file must never be silently incomplete.
+        if(DroppedVoices!=0)
+            throw new InvalidOperationException($"MIDI の {DroppedVoices} 音を発音できないため、書き出しを中止しました。");
     }
 }

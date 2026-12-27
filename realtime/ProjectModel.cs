@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using Dtm.Editing;
 using Dtm.MidiDomain;
 
@@ -43,13 +44,23 @@ sealed class ProjectModel {
     readonly Dictionary<string,Source> sources=new();
     readonly Dictionary<string,int> tracks=new();
     readonly int baseline;
+    // Notes, clips and tempo maps are immutable, so comparing references finds every
+    // edit, including direct changes to Notes or Audio. Editor thread only.
+    RenderSnapshot compiled;
+    ImmutableArray<Note> compiledNotes;
+    ImmutableArray<Clip> compiledClips;
+    bool Current => compiled!=null && ReferenceEquals(compiled.Tempo,Tempo) &&
+        CollectionsMarshal.AsSpan(Notes).SequenceEqual(compiledNotes.AsSpan()) &&
+        Audio.Clips.SequenceEqual(compiledClips);
+    internal int Compilations { get; private set; }
+    internal IEnumerable<Source> Sources => sources.Values;
     public long Frames => Notes.Count==0 ? Audio.Length : Compile().Frames;
     public bool Edited => Audio.EvictedCount+Audio.UndoCount>baseline;
     public bool Undo() => Edited && Audio.Undo();
     public readonly bool Custom;
     public int AssetCount => sources.Count;
     public Source Asset(int index) => sources["S"+(index+1)];
-    public ProjectModel(Mix mix,TempoMap tempo=null,Clip[] restored=null) {
+    public ProjectModel(Mix mix,TempoMap tempo=null,Clip[] restored=null,ProjectModel previous=null) {
         Tempo=tempo ?? new TempoMap(960,48000,new[]{TempoPoint.FromBpm(0,120)});
         if(Tempo.SampleRate!=48000) throw new InvalidDataException("Tempo sample rate");
         long bytes=0;
@@ -60,7 +71,11 @@ sealed class ProjectModel {
                t.Audio.Length%(2*t.Channels)!=0 || (bytes+=t.Audio.Length)>Mix.Limit)
                 throw new InvalidDataException("PCM format or size");
             string track="T"+(i+1),source="S"+(i+1);
-            sources.Add(source,new Source(t.Channels,ImmutableArray.CreateRange(t.Audio)));
+            // Share the frozen bytes of an unchanged track. Track.Audio is a mutable array,
+            // so compare the content instead of trusting its identity.
+            sources.Add(source,previous!=null && previous.sources.TryGetValue(source,out var kept) &&
+                kept.Channels==t.Channels && kept.Data.AsSpan().SequenceEqual(t.Audio)
+                ? kept : new Source(t.Channels,ImmutableArray.Create(t.Audio)));
             tracks.Add(track,i);
             if(restored==null) Audio.Add(new Clip("C"+(i+1),track,source,t.Frames,0,0,t.Frames));
         }
@@ -77,6 +92,14 @@ sealed class ProjectModel {
         baseline=Audio.UndoCount;
     }
     public RenderSnapshot Compile() {
+        if(Current) return compiled;
+        var result=Build();
+        compiledNotes=ImmutableArray.CreateRange(Notes);
+        compiledClips=ImmutableArray.CreateRange(Audio.Clips);
+        Compilations++;
+        return compiled=result;
+    }
+    RenderSnapshot Build() {
         var regions=ImmutableArray.CreateBuilder<Region>();
         foreach(var clip in Audio.Clips.OrderBy(c=>c.Start).ThenBy(c=>c.Id,StringComparer.Ordinal)) {
             if(!tracks.TryGetValue(clip.TrackId,out int track) ||
