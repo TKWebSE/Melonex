@@ -1,6 +1,7 @@
 using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.ComponentModel;
 using System.Windows.Forms;
 
 // DTM's semantic theme, independent of the audio engine and of external UI packages.
@@ -296,6 +297,7 @@ readonly record struct GlassPalette(Color Top,Color Bottom,Color Edge,Color Ink)
 // Paint only when a native control is invalidated. The app's own parent surface is
 // recomposited in child coordinates so rounded corners do not expose flat rectangles.
 sealed class StudioFlowPanel : FlowLayoutPanel {
+    [Browsable(false),DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     internal GlassPaneRole Role {get;set;}=GlassPaneRole.Strip;
     internal StudioFlowPanel() {
         SetStyle(ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);
@@ -330,8 +332,10 @@ sealed class StudioFlowPanel : FlowLayoutPanel {
 }
 
 sealed class StudioButton : Button {
+    [Browsable(false),DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     internal GlassButtonRole Role {get;set;}
     bool hover,pressed,active;
+    [Browsable(false),DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     internal bool Active {
         get=>active;
         set { if(active!=value) { active=value; Invalidate(); } }
@@ -416,6 +420,7 @@ sealed class StudioGlassCheckBox : CheckBox {
 }
 
 sealed class StudioGlassLabel : Label {
+    [Browsable(false),DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     internal bool Header {get;set;}
     internal StudioGlassLabel() { SetStyle(ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true); }
     protected override void OnPaintBackground(PaintEventArgs e) {
