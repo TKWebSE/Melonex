@@ -103,6 +103,7 @@ static class MidiPlaybackChecks {
             try { new Blocks(invalid,0); throw new Exception("voice rejection missing"); }
             catch(InvalidDataException) { }
         }
+        PlaybackReviewChecks.Run();
         UI();
         Console.WriteLine("PASS MIDI-only, mixed WAV, 440 Hz oracle, release, seek, capacity, UI, DTM2");
     }

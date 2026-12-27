@@ -56,7 +56,8 @@ sealed partial class Studio {
         if(model==null) RebuildModel();
         if(!ReferenceEquals(waveformOwner,model)) {
             waveformOwner=model;
-            waveformCache=new WaveformPeakCache();
+            waveformCache??=new WaveformPeakCache();
+            waveformCache.Retain(model.Sources);
         }
         RefreshMidi();
         clips.Items.Clear();
@@ -118,6 +119,12 @@ sealed class WaveformPeakCache {
     internal int BuiltIndices {get; private set;}
     internal long ScannedBlocks {get; private set;}
     internal long IndexBytes => indices.Values.Sum(x=>2L*x.Length);
+
+    // Keep the index of audio shared with the next model; release everything else.
+    internal void Retain(IEnumerable<Source> sources) {
+        var kept=sources.ToHashSet();
+        foreach(var source in indices.Keys.Where(x=>!kept.Contains(x)).ToArray()) indices.Remove(source);
+    }
 
     static int RawPeak(Source source,long start,long end) {
         int peak=0;

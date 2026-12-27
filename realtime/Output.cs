@@ -44,7 +44,9 @@ sealed class Player : IDisposable {
     public Player(Func<IOutput> factory=null) { create=factory ?? (()=>new Wasapi()); }
     public bool Pending => blocks?.Pending ?? false;
     public bool Running => device!=null;
-    public string Status => device?.Status ?? "WASAPI 待機";
+    public int DroppedVoices => blocks?.DroppedVoices ?? 0;
+    public string Status => (device?.Status ?? "WASAPI 待機")+
+        (DroppedVoices is >0 and var lost ? $" / MIDI {lost} 音を発音できませんでした" : "");
     public int Position {
         get {
             try { return blocks.Position(device.Frames); }

@@ -55,7 +55,16 @@ static class CaptureChecks {
         };
         Reject(()=>new Session(uncertain,dir,2,0,100,guard:unclear),"入力停止未確認");
         Check(unclear.Blocked && !uncertain.Disposed,"uncertain cleanup remains quarantined");
-        Reject(()=>new Session(new MockCapture(),dir,2,0,100,guard:unclear),"入力停止未確認");
+        // Refused before it was started, but already opened by the caller: release it.
+        bool started=false;
+        var refused=new MockCapture{OnStart=()=>started=true};
+        int files=Directory.GetFiles(dir).Length;
+        Reject(()=>new Session(refused,dir,2,0,100,guard:unclear),"入力停止未確認");
+        Check(refused.Disposed && !started && Directory.GetFiles(dir).Length==files,"refused input released");
+        Check(unclear.Blocked && !uncertain.Disposed,"refusal must not touch the isolated input");
+        var stuck=new MockCapture{OnDispose=()=>throw new IOException("failed cleanup")};
+        Reject(()=>new Session(stuck,dir,2,0,100,guard:unclear),"入力停止未確認");
+        Check(unclear.Blocked && unclear.Isolated==2,"both uncertain inputs stay rooted");
         Console.WriteLine("PASS synchronous launch fence, retry only after proven cleanup, 262144-frame input buffer");
     }
 
@@ -284,12 +293,15 @@ static class CaptureChecks {
             var record=ui.Controls.OfType<FlowLayoutPanel>().SelectMany(p=>p.Controls.OfType<Button>())
                 .Single(b=>b.Text=="録音…");
             Check(record.Visible && record.Bottom<=record.Parent.Height,"record layout");
+            var audioBefore=ui.mix.Plan.Regions[0].Source;
             record.PerformClick();
             Check(ui.mix.Count==2 && ui.mix[1].Frames==5001,"stop drain");
             Check(ui.mix[1].Audio.SequenceEqual(pcm.Concat(tail)),"stereo order");
             string target=Path.Combine(dir,"new.dtm2");
             ui.PickProjectPath=()=>target;
             Check(ui.Save(false,false),"save as");
+            Check(ui.mix.Plan.Regions.Where(r=>r.Track==0).Select(r=>r.Source).Distinct().Single()==audioBefore,
+                "recording shares existing audio");
             var after=Dtm2.Load(target);
             Check(after.Model.Audio["split"].Start==100 && after.Model.Asset(0).Data.SequenceEqual(pcm),"old edits");
             Check(after.Model.Meter.Numerator==6 && after.Model.Meter.Denominator==8 &&
