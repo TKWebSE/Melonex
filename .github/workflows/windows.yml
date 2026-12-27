@@ -19,7 +19,17 @@ jobs:
         with:
           persist-credentials: false
       - shell: pwsh
+        env:
+          DTM_UI_PREVIEW: ${{ runner.temp }}\dtm-ui-preview
         run: .\realtime\build.ps1 -InstallSdk
+      - name: Upload synthetic UI preview
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: dtm-ui-preview
+          path: ${{ runner.temp }}\dtm-ui-preview
+          if-no-files-found: warn
+          retention-days: 7
       - name: Recorder and clip domain regression
         shell: powershell
         run: |

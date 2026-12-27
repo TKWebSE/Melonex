@@ -18,7 +18,7 @@ sealed partial class Studio {
     }
     Button undo,redo,split,trim,move,record;
     FlowLayoutPanel actions;
-    internal bool ClipKeys => ActiveControl is not (ComboBox or NumericUpDown or TextBoxBase);
+    internal bool ClipKeys => ActiveControl is not (ComboBox or NumericUpDown or StudioMixerControl or TextBoxBase);
     void UpdateActions() {
         record.Enabled=!InputBlocked && !player.Pending;
         bool ready=!player.Pending && clips.SelectedItem!=null;
@@ -31,7 +31,10 @@ sealed partial class Studio {
     void SetupEditor(FlowLayoutPanel bar) {
         actions=bar;
         SetupMidi();
-        var tools=new FlowLayoutPanel{Dock=DockStyle.Top,Height=48};
+        var tools=new StudioFlowPanel{Dock=DockStyle.Top,Height=48};
+        StudioTheme.Strip(tools,"クリップ編集",StudioTheme.Accent,88);
+        StudioTheme.Input(clips,"編集対象のクリップ");
+        clips.Width=244;
         Controls.Add(tools);
         tools.SendToBack();
         tools.Controls.Add(clips);

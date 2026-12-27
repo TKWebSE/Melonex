@@ -37,12 +37,12 @@ sealed partial class Studio {
 
 sealed class InputDialog : Form {
     internal readonly ComboBox Devices=new(){DropDownStyle=ComboBoxStyle.DropDownList,Width=420};
-    internal readonly CheckBox Arm=new(){Text="録音アーム",AutoSize=true};
+    internal readonly CheckBox Arm=new StudioGlassCheckBox(){Text="録音アーム",AutoSize=true};
     internal readonly NumericUpDown Position=new(){Maximum=ProjectModel.PlaybackLimit,Width=160};
-    internal readonly Button StartButton=new(){Text="録音開始",Enabled=false,AutoSize=true};
-    internal readonly Button StopButton=new(){Text="停止して追加",Enabled=false,AutoSize=true};
-    readonly Button search=new(){Text="入力を検索",AutoSize=true};
-    readonly CheckBox stereo=new(){Text="ステレオ",AutoSize=true,Checked=true};
+    internal readonly Button StartButton=new StudioButton(){Text="録音開始",Enabled=false,AutoSize=true};
+    internal readonly Button StopButton=new StudioButton(){Text="停止して追加",Enabled=false,AutoSize=true};
+    readonly Button search=new StudioButton(){Text="入力を検索",AutoSize=true};
+    readonly CheckBox stereo=new StudioGlassCheckBox(){Text="ステレオ",AutoSize=true,Checked=true};
     internal readonly TextBox status=new(){ReadOnly=true,Multiline=true,ScrollBars=ScrollBars.Vertical,Width=510,Height=100,Text="入力を選択してください。再生・モニターなし。"};
     readonly Timer poll=new(){Interval=100};
     readonly Mix mix;
@@ -62,15 +62,32 @@ sealed class InputDialog : Form {
         this.folder=folder ?? Session.Folder;
         Position.Value=frame;
         Text="録音  /  48 kHz PCM16";
-        ClientSize=new Size(560,375);
+        ClientSize=new Size(604,438);
+        MinimumSize=new Size(604,438);
+        AutoScaleMode=AutoScaleMode.Dpi;
         Font=new Font("Yu Gothic UI",10);
+        BackColor=StudioTheme.Canvas; ForeColor=StudioTheme.Text;
         StartPosition=FormStartPosition.CenterParent;
-        var panel=new FlowLayoutPanel { Dock=DockStyle.Fill,Padding=new Padding(12),AutoScroll=true };
+        var panel=new StudioFlowPanel { Dock=DockStyle.Fill,Padding=new Padding(StudioTheme.S16),AutoScroll=true,
+            BackColor=StudioTheme.Surface,ForeColor=StudioTheme.Text };
         Controls.Add(panel);
-        panel.Controls.AddRange(new Control[]{search,Devices,stereo,
-            new Label{Text="開始フレーム",AutoSize=true},Position,Arm,
-            new Label{Text="成功時は新規トラックに追加し、編集履歴をリセットします。\n元の WAV を保持します。遅延補償はありません。",Width=510,Height=58},
-            StartButton,StopButton,status});
+        var heading=StudioTheme.Section("入力 / RECORDING",StudioTheme.Danger,510);
+        heading.Font=new Font(Font.FontFamily,12,FontStyle.Bold);
+        StudioTheme.Action(search);
+        StudioTheme.Action(StartButton,destructive:true);
+        StudioTheme.Action(StopButton,primary:true);
+        search.MinimumSize=StartButton.MinimumSize=StopButton.MinimumSize=new Size(104,StudioTheme.ControlHeight);
+        StudioTheme.Input(Devices,"録音入力デバイス");
+        StudioTheme.Input(Position,"録音開始フレーム");
+        StudioTheme.Input(status,"録音状態とエラーメッセージ");
+        status.Width=542; status.Height=112;
+        Arm.AccessibleName="録音アーム（明示確認）";
+        stereo.AccessibleName="ステレオ入力";
+        var warning=new Label{Text="成功時は新規トラックに追加し、編集履歴をリセットします。\n元の WAV を保持します。遅延補償はありません。",Width=542,Height=58,BackColor=Color.Transparent,ForeColor=StudioTheme.Secondary,TextAlign=ContentAlignment.MiddleLeft};
+        panel.Controls.AddRange(new Control[]{heading,search,Devices,stereo,
+            new Label{Text="開始フレーム",AutoSize=true,BackColor=Color.Transparent,ForeColor=StudioTheme.Secondary},Position,Arm,
+            warning,StartButton,StopButton,status});
+        panel.SetFlowBreak(heading,true);
         panel.SetFlowBreak(search,true);
         panel.SetFlowBreak(Devices,true);
         panel.SetFlowBreak(StopButton,true);
@@ -104,7 +121,7 @@ sealed class InputDialog : Form {
         busy=false; // Permit exit, but never enable capture controls after quarantine.
         if(guard.Blocked) {
             Text="入力停止未確認 / × で戻り、保存して終了";
-            status.ForeColor=Color.DarkRed;
+            status.ForeColor=StudioTheme.Danger;
         }
         status.Text=message;
     }
