@@ -3,7 +3,7 @@ using System.Drawing;
 using System.Windows.Forms;
 using System.IO;
 
-sealed class Studio : Form {
+sealed partial class Studio : Form {
     internal Mix mix=new Mix();
     readonly Player player=new Player();
     readonly Timer timer=new Timer{Interval=40};
@@ -27,6 +27,9 @@ sealed class Studio : Form {
         ClientSize=new Size(990,540); MinimumSize=new Size(920,400);
         var bar=new FlowLayoutPanel{Dock=DockStyle.Top,Height=54};
         Controls.AddRange(new Control[]{lanes,seek,status,bar});
+#if M15
+        SetupEditor(bar);
+#endif
         ButtonFor(bar,"新規",()=>{ if(CanLeave()) ResetMix(new Mix(),null); });
         ButtonFor(bar,"開く",Open);
         ButtonFor(bar,"＋ WAV",Import);
@@ -59,18 +62,23 @@ sealed class Studio : Form {
             MessageBox.Show(this,reason+"\n"+ex.Message,"DTM",MessageBoxButtons.OK,MessageBoxIcon.Error);
         }
     }
-    void ButtonFor(Control panel,string text,Action action) {
+    Button ButtonFor(Control panel,string text,Action action) {
         var b=new Button{Text=text,Width=102,Height=38,FlatStyle=FlatStyle.Flat,
             BackColor=Color.FromArgb(37,58,77)};
         b.FlatAppearance.BorderSize=0;
         b.Click+=(o,e)=>Safe(action);
         panel.Controls.Add(b);
+        return b;
     }
     internal static bool ResolveChanges(DialogResult choice,Func<bool> save) {
         return choice==DialogResult.No || (choice==DialogResult.Yes && save());
     }
     bool CanLeave() {
         if(!dirty) return true;
+#if M15
+        if(Arranged) return MessageBox.Show(this,"クリップ配置は保存できません。「いいえ」で戻り、WAV出力で音声を残せます。\n未保存の編集をすべて破棄しますか？","DTM",
+            MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)==DialogResult.Yes;
+#endif
         var choice=MessageBox.Show(this,"変更を保存しますか？\n「いいえ」で変更を破棄します。","DTM",
             MessageBoxButtons.YesNoCancel,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button3);
         return ResolveChanges(choice,()=>Save(false,false));
@@ -79,7 +87,11 @@ sealed class Studio : Form {
 #if M15
         fault=null;
 #endif
-        Stop(); mix=next; file=path; frame=0; dirty=false; RefreshTracks();
+        Stop(); mix=next; file=path; frame=0; dirty=false;
+#if M15
+        RebuildModel();
+#endif
+        RefreshTracks();
     }
     void Open() {
         Stop();
@@ -88,15 +100,25 @@ sealed class Studio : Form {
         }
     }
     void Import() {
+#if M15
+        RequirePlain();
+#endif
         Stop();
         using(var d=new OpenFileDialog{Filter="PCM 16 bit / 48 kHz|*.wav",Multiselect=true}) {
             if(d.ShowDialog(this)!=DialogResult.OK) return;
             var next=new Mix(); next.AddRange(mix);
             foreach(string path in d.FileNames) next.Import(path);
-            mix=next; dirty=true; RefreshTracks();
+            mix=next; dirty=true;
+#if M15
+            RebuildModel();
+#endif
+            RefreshTracks();
         }
     }
     internal bool Save(bool export,bool choose) {
+#if M15
+        if(!export) RequirePlain();
+#endif
         if(!export && !choose && !dirty && file!=null && File.Exists(file)) return true;
         Stop();
         string path=file;
@@ -131,7 +153,17 @@ sealed class Studio : Form {
     }
 #endif
     void Stop() {
+#if M15
+        try { if(player.Running) frame=Math.Min(mix.Frames,player.Position); }
+        catch(Exception ex) {
+            fault="出力停止 / "+ex.Message+" "+ex.InnerException?.Message;
+            timer.Stop();
+            UpdateTime();
+            throw;
+        }
+#else
         if(player.Running) frame=Math.Min(mix.Frames,player.Position);
+#endif
         timer.Stop(); player.Dispose(); UpdateTime();
     }
     internal void Jump(int target) {
@@ -167,14 +199,15 @@ sealed class Studio : Form {
     }
     void UpdateTime() {
 #if M15
-        if(!seek.Capture)
+        if(!seek.Capture || !player.Running)
 #endif
             seek.Value=Math.Min(frame,seek.Maximum);
         status.Text=String.Format("   {0}    {1:F2} / {2:F2} 秒     |     {3}   {4}      Space 再生/停止（ボタン・入力欄以外）    Ctrl+S 保存",
             player.Running?"再生中":"停止",frame/48000.0,mix.Frames/48000.0,
             Path.GetFileName(file)??"新規",dirty?"* 未保存":"");
 #if M15
-        Text="DTM 1.5   /   "+(fault ?? player.Status)+(player.Pending?"   シーク待機中":"");
+        UpdateActions();
+        Text=(Arranged?"DTM   /   クリップ編集中・WAV出力のみ   /   ":"DTM   /   ")+(fault ?? player.Status)+(player.Pending?"   シーク待機中":"");
         foreach(Control row in lanes.Controls)
             foreach(Control child in row.Controls)
                 if(child is Panel) child.Invalidate();
@@ -183,6 +216,9 @@ sealed class Studio : Form {
 #endif
     }
     void RefreshTracks() {
+#if M15
+        RefreshChoices();
+#endif
         while(lanes.Controls.Count>0) lanes.Controls[0].Dispose();
         int length=mix.Frames;
         seek.Maximum=Math.Max(1,length);
@@ -201,13 +237,17 @@ sealed class Studio : Form {
             solo.CheckedChanged+=(o,e)=>{t.Solo=solo.Checked; Changed();};
             var wave=new Panel{Width=203,Height=64,BackColor=BackColor};
             int[] peaks=new int[203];
+#if M15
+            Peaks(t,length,peaks);
+#else
             for(int i=0;i<t.Frames;i++) {
                 int x=(int)(i*203L/length);
                 for(int c=0;c<t.Channels;c++)
                     peaks[x]=Math.Max(peaks[x],Math.Abs((int)BitConverter.ToInt16(t.Audio,2*(i*t.Channels+c))));
             }
+#endif
             wave.Paint+=(o,e)=>{
-                for(int i=0;i<203 && i*1L*length<t.Frames*203L;i++)
+                for(int i=0;i<203;i++) if(peaks[i]>0)
                     e.Graphics.DrawLine(Pens.Turquoise,i,31-(int)(30*Math.Sqrt(peaks[i]/32768.0)),i,33+(int)(30*Math.Sqrt(peaks[i]/32768.0)));
                 int x=(int)(frame*202L/length);
                 e.Graphics.DrawLine(Pens.White,x,0,x,63);
@@ -215,12 +255,33 @@ sealed class Studio : Form {
             wave.MouseDown+=(o,e)=>Safe(()=>Jump((int)(e.X*(long)length/203)));
             row.Controls.AddRange(new Control[]{name,new Label{Text="音量%",Width=51},gain,
                 new Label{Text="パン",Width=40},pan,mute,solo,wave});
-            ButtonFor(row,"削除",()=>{Stop(); mix.Remove(t); dirty=true; RefreshTracks();});
+            var remove=ButtonFor(row,"削除",()=>{
+#if M15
+                RequirePlain();
+#endif
+                Stop(); mix.Remove(t); dirty=true;
+#if M15
+                RebuildModel();
+#endif
+                RefreshTracks();
+            });
+#if M15
+            remove.Enabled=!Arranged;
+#endif
             lanes.Controls.Add(row);
         }
         UpdateTime();
     }
     protected override bool ProcessCmdKey(ref Message msg,Keys key) {
+#if M15
+        if((key==(Keys.Control|Keys.Z) || key==(Keys.Control|Keys.Y)) && !ClipKeys)
+            return base.ProcessCmdKey(ref msg,key);
+        if(key==(Keys.Control|Keys.Z) || key==(Keys.Control|Keys.Y)) {
+            Safe(()=>Edit(key==(Keys.Control|Keys.Z)?"undo":"redo"));
+            return true;
+        }
+        if(ActiveControl==clips && key==Keys.Space) return base.ProcessCmdKey(ref msg,key);
+#endif
         if(key==Keys.Space && !(ActiveControl is ButtonBase) && !(ActiveControl is NumericUpDown)) { Safe(Toggle); return true; }
         if(key==(Keys.Control|Keys.S)) { Safe(()=>Save(false,false)); return true; }
         return base.ProcessCmdKey(ref msg,key);

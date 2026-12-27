@@ -6,7 +6,8 @@ using NAudio.Wave;
 // A single reader owns cursor and submitted. The UI only publishes immutable
 // snapshots and seek requests. Imported PCM arrays are never edited in place.
 sealed class Blocks : ISampleProvider {
-    readonly record struct Lane(byte[] Data,int Channels,float L,float R);
+    readonly record struct Lane(float L,float R);
+    readonly RenderSnapshot arrangement;
     Lane[] lanes;
     readonly int length;
     int cursor;
@@ -31,7 +32,8 @@ sealed class Blocks : ISampleProvider {
 
     public WaveFormat WaveFormat { get; }=WaveFormat.CreateIeeeFloatWaveFormat(48000,2);
     public Blocks(Mix mix,int start) {
-        length=mix.Frames;
+        arrangement=mix.Plan ?? new ProjectModel(mix).Compile();
+        length=ProjectModel.PlaybackFrames(arrangement.Frames);
         if(start<0 || start>=length) throw new InvalidDataException("出力する音声がありません。");
         cursor=start;
         request=applied=start;
@@ -42,13 +44,13 @@ sealed class Blocks : ISampleProvider {
             levels[i]=new Level{Left=lanes[i].L,L=lanes[i].L,Right=lanes[i].R,R=lanes[i].R};
     }
     public void Publish(Mix mix) {
-        if(levels!=null && levels.Length!=mix.Count) throw new InvalidOperationException("Track count changed");
+        if(levels!=null && levels.Length!=arrangement.Regions.Length) throw new InvalidOperationException("Track count changed");
         bool solo=mix.Exists(t=>t.Solo);
-        var snapshot=new Lane[mix.Count];
-        for(int i=0;i<mix.Count;i++) {
-            var t=mix[i];
+        var snapshot=new Lane[arrangement.Regions.Length];
+        for(int i=0;i<snapshot.Length;i++) {
+            var t=mix[arrangement.Regions[i].Track];
             float scale=t.Mute || (solo && !t.Solo) ? 0 : t.Gain/(10000f*32768);
-            snapshot[i]=new Lane(t.Audio,t.Channels,
+            snapshot[i]=new Lane(
                 scale*Math.Min(100,100-t.Pan),scale*Math.Min(100,100+t.Pan));
         }
         Volatile.Write(ref lanes,snapshot);
@@ -96,21 +98,21 @@ sealed class Blocks : ISampleProvider {
                 level.R=lane.R;
                 level.Remaining=Ramp;
             }
-            int stride=lane.Channels*2;
-            int count=Math.Min(frames,lane.Data.Length/stride-cursor);
+            var region=arrangement.Regions[j];
+            var clip=region.Clip;
+            if(level.Remaining==0 && (clip.End<=cursor || clip.Start>=cursor+frames)) continue;
             for(int i=0;i<frames;i++) {
                 if(level.Remaining>0) {
                     level.Left+=(level.L-level.Left)/level.Remaining;
                     level.Right+=(level.R-level.Right)/level.Remaining;
                     level.Remaining--;
                 }
-                if(i>=count) {
-                    if(level.Remaining==0) break;
-                    continue;
-                }
-                int k=(cursor+i)*stride;
-                buffer[2*i]+=level.Left*BitConverter.ToInt16(lane.Data,k);
-                buffer[2*i+1]+=level.Right*BitConverter.ToInt16(lane.Data,k+stride-2);
+                long frame=(long)cursor+i;
+                if(frame<clip.Start || frame>=clip.End) continue;
+                long index=clip.Offset+(frame-clip.Start);
+                float gain=(float)clip.GainAt(frame);
+                buffer[2*i]+=level.Left*gain*region.Source.Sample(index,0);
+                buffer[2*i+1]+=level.Right*gain*region.Source.Sample(index,1);
             }
         }
         for(int i=0;i<buffer.Length/2;i++) {

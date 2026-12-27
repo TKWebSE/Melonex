@@ -269,6 +269,7 @@ static class Checks {
             Verify(new Mix{Tone()});
             Reference();
             Ramps();
+            IntegrationChecks.Run();
             Buffered();
             ConcurrentSeeks();
             Load();

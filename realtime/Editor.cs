@@ -1,0 +1,102 @@
+using System;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Windows.Forms;
+using Dtm.Editing;
+
+sealed partial class Studio {
+    readonly ComboBox clips=new(){Width=258,DropDownStyle=ComboBoxStyle.DropDownList};
+    ProjectModel model;
+    bool Arranged => model?.Edited==true;
+    const long UiLimit=ProjectModel.PlaybackLimit;
+    sealed record Choice(Clip Item) {
+        public override string ToString() => $"{Item.TrackId}  {Item.Start/48000.0:F3} – {Item.End/48000.0:F3} 秒";
+    }
+    Button undo,redo,split,trim,move;
+    FlowLayoutPanel actions;
+    internal bool ClipKeys => ActiveControl is not (ComboBox or NumericUpDown or TextBoxBase);
+    void UpdateActions() {
+        bool ready=!player.Pending && clips.SelectedItem!=null;
+        split.Enabled=trim.Enabled=move.Enabled=ready;
+        undo.Enabled=ready && Arranged;
+        redo.Enabled=ready && model.Audio.RedoCount>0;
+        foreach(Control b in actions.Controls)
+            if(b.Text is "＋ WAV" or "保存" or "別名保存") b.Enabled=!Arranged;
+    }
+    void SetupEditor(FlowLayoutPanel bar) {
+        actions=bar;
+        var tools=new FlowLayoutPanel{Dock=DockStyle.Top,Height=48};
+        Controls.Add(tools);
+        tools.SendToBack();
+        tools.Controls.Add(clips);
+        split=ButtonFor(tools,"位置で分割",()=>Edit("split"));
+        trim=ButtonFor(tools,"左をトリム",()=>Edit("trim"));
+        move=ButtonFor(tools,"位置に移動",()=>Edit("move"));
+        undo=ButtonFor(tools,"元に戻す",()=>Edit("undo"));
+        redo=ButtonFor(tools,"やり直す",()=>Edit("redo"));
+    }
+    void RequirePlain() {
+        if(Arranged) throw new InvalidOperationException("クリップ編集中はDTM1保存・素材の追加削除ができません。WAV出力か全編集の取り消しを選んでください。");
+    }
+    void RebuildModel() {
+        model=new ProjectModel(mix);
+        mix.Plan=null;
+    }
+    void RefreshChoices() {
+        if(model==null) RebuildModel();
+        clips.Items.Clear();
+        foreach(var c in model.Audio.Clips.OrderBy(x=>x.TrackId).ThenBy(x=>x.Start))
+            clips.Items.Add(new Choice(c));
+        if(clips.Items.Count!=0) clips.SelectedIndex=0;
+    }
+    internal void Edit(string command) {
+        if(player.Pending || clips.SelectedItem is not Choice choice) return;
+        Stop();
+        var c=choice.Item;
+        var timeline=model.Audio;
+        if(command!="undo" && command!="redo" && timeline.UndoCount>=Timeline.MaxHistory)
+            throw new InvalidOperationException("履歴の上限です。先に元に戻してください。");
+        string selected=c.Id;
+        switch(command) {
+            case "split":
+                if(frame<=c.Start || frame>=c.End || clips.Items.Count>=128)
+                    throw new InvalidOperationException("選択クリップの内側を指定してください。最大128クリップです。");
+                selected=Guid.NewGuid().ToString("N");
+                timeline.Split(c.Id,frame,selected);
+                break;
+            case "trim":
+                if(frame<=c.Start || frame>=c.End)
+                    throw new InvalidOperationException("左端を移す位置をクリップの内側に指定してください。");
+                timeline.Trim(c.Id,frame,c.End);
+                break;
+            case "move":
+                if(frame+c.Length>UiLimit) throw new InvalidOperationException("実証版の時間上限を超えます。");
+                if(frame==c.Start) return;
+                timeline.Move(c.Id,c.TrackId,frame);
+                break;
+            case "undo": if(!model.Undo()) return; break;
+            case "redo": if(!timeline.Redo()) return; break;
+            default: throw new ArgumentException(nameof(command));
+        }
+        mix.Plan=Arranged ? model.Compile() : null;
+        dirty=true;
+        RefreshTracks();
+        foreach(Choice item in clips.Items)
+            if(item.Item.Id==selected) { clips.SelectedItem=item; break; }
+    }
+    void Peaks(Track track,int length,int[] peaks) {
+        int index=mix.IndexOf(track);
+        foreach(var r in (mix.Plan ?? model.Compile()).Regions) {
+            if(r.Track!=index) continue;
+            var c=r.Clip;
+            for(long f=c.Start;f<c.End;f++) {
+                int x=(int)(f*peaks.Length/length);
+                for(int ch=0;ch<r.Source.Channels;ch++) {
+                    double value=Math.Abs((double)r.Source.Sample(c.Offset+f-c.Start,ch))*c.GainAt(f);
+                    peaks[x]=Math.Max(peaks[x],(int)Math.Min(value,32768));
+                }
+            }
+        }
+    }
+}
