@@ -80,8 +80,83 @@ static class IntegrationChecks {
             Check(player.Pending && editor.mix.Plan==null && player.Running,"pending seek edited old frame");
             editor.Toggle();
         }
+        Waveforms();
         UI();
         Console.WriteLine("PASS integrated clip PCM, MIDI schedule, validation, UI and DTM1 guard");
+    }
+
+
+    // An independent slow peak implementation matching the former UI definition:
+    // max of each individual region/channel, not peak of the mixed tracks.
+    static void Waveforms() {
+        static Source Fixture(int channels,int count,int seed) {
+            var random=new Random(seed);
+            var data=new byte[count*channels*2];
+            for(int i=0;i<count*channels;i++) {
+                short sample=i%4093==0 ? short.MinValue : (short)random.Next(short.MinValue,short.MaxValue+1);
+                BitConverter.TryWriteBytes(data.AsSpan(i*2),sample);
+            }
+            return new Source(channels,System.Collections.Immutable.ImmutableArray.CreateRange(data));
+        }
+        static int[] Slow(Region[] regions,int length,int width) {
+            var result=new int[width];
+            foreach(var r in regions)
+                for(long f=r.Clip.Start;f<r.Clip.End;f++) {
+                    int x=(int)(f*width/length);
+                    for(int ch=0;ch<r.Source.Channels;ch++) {
+                        double value=Math.Abs((double)r.Source.Sample(r.Clip.Offset+f-r.Clip.Start,ch))*r.Clip.GainAt(f);
+                        result[x]=Math.Max(result[x],(int)Math.Min(value,32768));
+                    }
+                }
+            return result;
+        }
+        static int[] Fast(WaveformPeakCache cache,Region[] regions,int length,int width) {
+            var result=new int[width];
+            foreach(var r in regions) cache.Accumulate(r,length,result);
+            return result;
+        }
+        // Odd source length exercises a partial final block; non-aligned placement and source
+        // offsets exercise both edges, and -32768 checks the asymmetrical PCM16 endpoint.
+        var cache=new WaveformPeakCache();
+        foreach(int channels in new[]{1,2}) {
+            const int frames=180017;
+            var source=Fixture(channels,frames,channelSeed(channels));
+            // A full-length source followed by a trimmed/moved/gained clip sharing the index.
+            var full=new Region(new Clip("full","T1","S1",frames,0,0,frames),0,source);
+            var clipped=new Region(new Clip("trim","T1","S1",frames,1703,337,frames-901).WithGain(.7),0,source);
+            var saturated=new Region(new Clip("loud","T1","S1",frames,13,0,1500).WithGain(16),0,source);
+            var silent=new Region(new Clip("mute","T1","S1",frames,121,500,700).WithGain(0),0,source);
+            var fade=new Clip("fade","T1","S1",frames,200,1000,1800).WithFades(511,721);
+            var faded=new Region(fade.Slice("faded",300,1700),0,source);
+            foreach(int width in new[]{1,5,203,317}) {
+                var regions=new[]{full,clipped,saturated,silent,faded};
+                Check(Fast(cache,regions,frames+1803,width).SequenceEqual(Slow(regions,frames+1803,width)),
+                      $"combined waveform ch={channels}, width={width}");
+                foreach(var region in regions) {
+                    var individual=new[]{region};
+                    Check(Fast(cache,individual,frames+1803,width).SequenceEqual(Slow(individual,frames+1803,width)),
+                          $"single waveform {region.Clip.Id}, ch={channels}, width={width}");
+                }
+            }
+            var ordinary=new[]{full};
+            var cold=Fast(cache,ordinary,frames,203);
+            long scanned=cache.ScannedBlocks;
+            Check(scanned>0,"peak cache used for long waveform");
+            Check(Fast(cache,ordinary,frames,203).SequenceEqual(cold) && cache.ScannedBlocks==scanned,
+                  "warm waveform must not rescan complete indexed blocks");
+            var sparse=new Region(new Clip("sparse","T1","S1",frames,ProjectModel.PlaybackLimit-7,23,7),0,source);
+            Check(Fast(cache,new[]{sparse},ProjectModel.PlaybackLimit,203).SequenceEqual(
+                  Slow(new[]{sparse},ProjectModel.PlaybackLimit,203)),"sparse end of maximum timeline");
+        }
+        Check(cache.CachedSources==2 && cache.BuiltIndices==2 && cache.IndexBytes==2L*2*((180017+255)/256),
+              "one bounded index per immutable source");
+        var tiny=Fixture(1,3,99);
+        var tinyRegion=new Region(new Clip("tiny","T1","S1",3,3,0,3),0,tiny);
+        Check(Fast(cache,new[]{tinyRegion},6,203).SequenceEqual(Slow(new[]{tinyRegion},6,203)),
+              "sparse pixels when no frame occupies most pixels");
+        Check(cache.CachedSources==2,"short range must not allocate a block index");
+        Console.WriteLine($"PASS waveform peak cache: exact mono/stereo, trims/moves/fades, sparse timeline, {cache.IndexBytes} index bytes, {cache.ScannedBlocks} full blocks");
+        static int channelSeed(int c) => 123+c;
     }
 
     static void UI() {

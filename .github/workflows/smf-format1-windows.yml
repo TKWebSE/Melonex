@@ -1,0 +1,50 @@
+name: SMF format 1 Windows
+on:
+  push:
+    paths:
+      - 'midi-domain/SmfMultiTrack*.cs'
+      - 'midi-domain/format1-tests/**'
+      - 'midi-domain/FORMAT1.md'
+      - 'midi-domain/MidiDomain.cs'
+      - 'midi-domain/SmfReader.cs'
+      - 'midi-domain/global.json'
+      - '.github/workflows/smf-format1-windows.yml'
+  pull_request:
+    paths:
+      - 'midi-domain/SmfMultiTrack*.cs'
+      - 'midi-domain/format1-tests/**'
+      - 'midi-domain/FORMAT1.md'
+      - 'midi-domain/MidiDomain.cs'
+      - 'midi-domain/SmfReader.cs'
+      - 'midi-domain/global.json'
+      - '.github/workflows/smf-format1-windows.yml'
+permissions:
+  contents: read
+jobs:
+  multitrack:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: midi-domain
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Windows Framework compiler tests
+        shell: powershell
+        run: |
+          $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+          & $csc /nologo /platform:x64 /out:"$env:RUNNER_TEMP\SmfMultiTrackTests.exe" MidiDomain.cs SmfReader.cs SmfMultiTrackReader.cs SmfMultiTrackTests.cs
+          if ($LASTEXITCODE -ne 0) { throw "Compile failed" }
+          & "$env:RUNNER_TEMP\SmfMultiTrackTests.exe"
+          if ($LASTEXITCODE -ne 0) { throw "Tests failed" }
+      - name: .NET 10 SDK tests
+        shell: pwsh
+        run: |
+          dotnet --version
+          if ($LASTEXITCODE -ne 0) { throw "SDK missing" }
+          dotnet build format1-tests/SmfMultiTrackTests.csproj -c Release --no-incremental -o "$env:RUNNER_TEMP\smf-multitrack-test"
+          if ($LASTEXITCODE -ne 0) { throw "Compile failed" }
+          dotnet "$env:RUNNER_TEMP\smf-multitrack-test\SmfMultiTrackTests.dll"
+          if ($LASTEXITCODE -ne 0) { throw "Tests failed" }
