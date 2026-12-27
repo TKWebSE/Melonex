@@ -14,6 +14,9 @@ static class StudioTheme {
     internal static Color Canvas => Token(0x14171C,SystemColors.Window);
     internal static Color Surface => Token(0x1D2229,SystemColors.Control);
     internal static Color Raised => Token(0x292F38,SystemColors.Control);
+    internal static Color DisabledSurface => Token(0x252A31,SystemColors.Control);
+    internal static Color DisabledText => Token(0xB0B8C5,SystemColors.GrayText);
+    internal static Color DisabledBorder => Token(0x46505D,SystemColors.ControlDark);
     internal static Color Field => Token(0x101319,SystemColors.Window);
     internal static Color Border => Token(0x3E4856,SystemColors.ControlDark);
     internal static Color ControlBorder => Token(0x7A8799,SystemColors.WindowText);
@@ -52,6 +55,22 @@ static class StudioTheme {
         input.ForeColor=Text;
         input.AccessibleName=name;
         input.Margin=new Padding(S4);
+        if(input is ComboBox combo && !HighContrast) {
+            // WinForms' default DropDownList paints its face light even for dark field colors.
+            // Color only its native draw-item surface; retain the dropdown, selection and keys.
+            combo.DrawMode=DrawMode.OwnerDrawFixed;
+            combo.DrawItem+=(o,e)=>{
+                bool selected=(e.State&DrawItemState.Selected)!=0;
+                var bg=selected ? Primary : Field;
+                var fg=selected ? OnPrimary : Text;
+                using var brush=new SolidBrush(bg);
+                e.Graphics.FillRectangle(brush,e.Bounds);
+                string text=e.Index>=0 ? combo.GetItemText(combo.Items[e.Index]) : combo.Text;
+                TextRenderer.DrawText(e.Graphics,text,combo.Font,e.Bounds,fg,
+                    TextFormatFlags.VerticalCenter|TextFormatFlags.Left|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix);
+                if((e.State&DrawItemState.Focus)!=0) e.DrawFocusRectangle();
+            };
+        }
     }
 
     internal static Label Section(string text,Color color,int width) => new() {
@@ -114,5 +133,21 @@ static class StudioTheme {
     internal static int FrameAt(int x,int width,int length) {
         if(width<=1 || length<=0) return 0;
         return (int)(Math.Clamp((long)x,0,width-1)*length/(width-1));
+    }
+}
+
+// WinForms' default flat disabled text is nearly invisible on charcoal. Draw a
+// disabled label with a muted but readable token; the native button is still
+// disabled, not clickable, not focusable, and exposes the same accessibility state.
+sealed class StudioButton : Button {
+    protected override void OnPaint(PaintEventArgs e) {
+        base.OnPaint(e);
+        if(Enabled || SystemInformation.HighContrast || ClientSize.Width<2 || ClientSize.Height<2) return;
+        using var background=new SolidBrush(StudioTheme.DisabledSurface);
+        using var border=new Pen(StudioTheme.DisabledBorder);
+        e.Graphics.FillRectangle(background,ClientRectangle);
+        e.Graphics.DrawRectangle(border,0,0,ClientSize.Width-1,ClientSize.Height-1);
+        TextRenderer.DrawText(e.Graphics,Text,Font,ClientRectangle,StudioTheme.DisabledText,
+            TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix);
     }
 }

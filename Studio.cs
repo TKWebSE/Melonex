@@ -35,13 +35,17 @@ sealed partial class Studio : Form {
 #if M15
         // Native WinForms typography and per-monitor scaling; palette from DESIGN.md.
         AutoScaleMode=AutoScaleMode.Dpi;
-        ClientSize=new Size(1200,720);
+        var work=Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0,0,1280,800);
+        ClientSize=new Size(Math.Min(1200,Math.Max(900,work.Width-32)),
+            Math.Min(720,Math.Max(580,work.Height-56)));
         MinimumSize=new Size(940,620);
         BackColor=StudioTheme.Canvas; ForeColor=StudioTheme.Text;
         lanes.BackColor=StudioTheme.Canvas; lanes.ForeColor=StudioTheme.Text;
         lanes.Padding=new Padding(StudioTheme.S8);
         lanes.AccessibleName="オーディオトラック一覧";
         lanes.ClientSizeChanged+=(o,e)=>ResizeLanes();
+        lanes.Layout+=(o,e)=>ResizeLanes();
+        Resize+=(o,e)=>ResizeLanes();
         seek.BackColor=StudioTheme.Surface;
         seek.AccessibleName="再生位置（フレーム）";
         status.Height=40;
@@ -103,7 +107,11 @@ sealed partial class Studio : Form {
         }
     }
     Button ButtonFor(Control panel,string text,Action action) {
+#if M15
+        var b=new StudioButton{Text=text,Width=102,Height=38,FlatStyle=FlatStyle.Flat,
+#else
         var b=new Button{Text=text,Width=102,Height=38,FlatStyle=FlatStyle.Flat,
+#endif
             BackColor=Color.FromArgb(37,58,77)};
         b.FlatAppearance.BorderSize=0;
 #if M15
@@ -306,10 +314,10 @@ sealed partial class Studio : Form {
         if(resizingLanes) return;
         resizingLanes=true;
         try {
-        int available=Math.Max(StudioTheme.Px(lanes,820),lanes.ClientSize.Width-lanes.Padding.Horizontal-SystemInformation.VerticalScrollBarWidth-StudioTheme.Px(lanes,8));
+        int viewport=Math.Min(lanes.ClientSize.Width,ClientSize.Width);
+        int available=Math.Max(StudioTheme.Px(lanes,820),viewport-lanes.Padding.Horizontal-SystemInformation.VerticalScrollBarWidth-StudioTheme.Px(lanes,8));
         foreach(Control c in lanes.Controls) {
             if(c is not FlowLayoutPanel row) continue;
-            row.Width=available;
             // The waveform owns all spare horizontal space. On very narrow/high-DPI
             // layouts the track list can scroll horizontally rather than hiding controls.
             Panel wave=null;
@@ -320,8 +328,9 @@ sealed partial class Studio : Form {
             }
             if(wave!=null) {
                 int minimum=StudioTheme.Px(row,160);
-                if(row.Width<used+minimum) row.Width=used+minimum;
-                wave.Width=Math.Max(minimum,row.Width-used);
+                int target=Math.Max(available,used+minimum);
+                if(wave.Width!=target-used) wave.Width=target-used;
+                if(row.Width!=target) row.Width=target;
             }
         }
         } finally { resizingLanes=false; }

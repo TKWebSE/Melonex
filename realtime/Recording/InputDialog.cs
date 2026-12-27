@@ -39,9 +39,9 @@ sealed class InputDialog : Form {
     internal readonly ComboBox Devices=new(){DropDownStyle=ComboBoxStyle.DropDownList,Width=420};
     internal readonly CheckBox Arm=new(){Text="録音アーム",AutoSize=true};
     internal readonly NumericUpDown Position=new(){Maximum=ProjectModel.PlaybackLimit,Width=160};
-    internal readonly Button StartButton=new(){Text="録音開始",Enabled=false,AutoSize=true};
-    internal readonly Button StopButton=new(){Text="停止して追加",Enabled=false,AutoSize=true};
-    readonly Button search=new(){Text="入力を検索",AutoSize=true};
+    internal readonly Button StartButton=new StudioButton(){Text="録音開始",Enabled=false,AutoSize=true};
+    internal readonly Button StopButton=new StudioButton(){Text="停止して追加",Enabled=false,AutoSize=true};
+    readonly Button search=new StudioButton(){Text="入力を検索",AutoSize=true};
     readonly CheckBox stereo=new(){Text="ステレオ",AutoSize=true,Checked=true};
     internal readonly TextBox status=new(){ReadOnly=true,Multiline=true,ScrollBars=ScrollBars.Vertical,Width=510,Height=100,Text="入力を選択してください。再生・モニターなし。"};
     readonly Timer poll=new(){Interval=100};

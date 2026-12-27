@@ -47,7 +47,10 @@ static class DesignChecks {
                     "toolbar clipping: "+strip.Name+"/"+child.Text);
             }
         }
+        Console.WriteLine($"DTM layout form {ui.ClientSize}, viewport {lanes.ClientSize}, screen {Screen.FromControl(ui).WorkingArea.Size}");
         foreach(var row in lanes.Controls.OfType<FlowLayoutPanel>()) {
+            Check(row.Right<=lanes.ClientSize.Width && row.Right<=ui.ClientSize.Width,
+                "track row exceeds viewport: "+row.Right+" / "+lanes.ClientSize.Width);
             foreach(Control child in row.Controls) {
                 Check(child.Bottom<=row.ClientSize.Height && child.Right<=row.ClientSize.Width,
                     "track control clipping: "+child.AccessibleName);
@@ -63,6 +66,7 @@ static class DesignChecks {
             Readable(StudioTheme.Text,StudioTheme.Surface,"body/surface");
             Readable(StudioTheme.Secondary,StudioTheme.Surface,"secondary/surface");
             Readable(StudioTheme.Text,StudioTheme.Field,"input");
+            Readable(StudioTheme.DisabledText,StudioTheme.DisabledSurface,"disabled label");
             Readable(StudioTheme.Text,StudioTheme.Hover,"hover");
             Readable(StudioTheme.Text,StudioTheme.Pressed,"pressed");
             Readable(StudioTheme.OnPrimary,StudioTheme.Primary,"primary");
@@ -102,7 +106,11 @@ static class DesignChecks {
         var onMouseDown=typeof(Control).GetMethod("OnMouseDown",BindingFlags.NonPublic|BindingFlags.Instance);
         onMouseDown.Invoke(wave,new object[]{new MouseEventArgs(MouseButtons.Left,1,wave.ClientSize.Width-1,12,0)});
         Check(seek.Value==fixture.Frames,"waveform click maps to timeline end");
-        ui.ClientSize=new Size(1200,720);
+        var work=Screen.FromControl(ui).WorkingArea;
+        ui.ClientSize=new Size(Math.Min(1200,Math.Max(940,work.Width-32)),
+            Math.Min(720,Math.Max(620,work.Height-56)));
+        ui.PerformLayout();
+        lanes.PerformLayout();
         ui.Jump(fixture.Frames/3);
         Application.DoEvents();
         Layout(ui,lanes);
