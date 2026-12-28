@@ -8,7 +8,7 @@ namespace Dtm.PluginCatalog;
 public sealed record Candidate(string Path, bool IsDirectory);
 public sealed record ProbeRequest(Guid RequestId, Candidate Target, int ProtocolVersion);
 
-// Future implementations must cross a process boundary. No scanner is registered.
+// Design only. The CLI never invokes this interface. Any future broker must use a separate process.
 public interface IProbeBroker
 {
     Task<IReadOnlyList<PluginClass>> InspectAsync(ProbeRequest request, CancellationToken cancellation);
@@ -77,7 +77,7 @@ static class Program
             Console.WriteLine(JsonSerializer.Serialize(new {
                 status = "unverified", enabled = false,
                 candidates = entries.Select((entry, i) => new {
-                    number = i + 1, selected = selected == i + 1, entry.Path, entry.IsDirectory
+                    number = i + 1, selected = selected == i + 1, path = entry.Path, isDirectory = entry.IsDirectory
                 })
             }));
             return 0;

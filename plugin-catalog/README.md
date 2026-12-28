@@ -14,11 +14,19 @@ $items = @('C:\Plugins\Example.vst3','C:\Plugins\Other.vst3')
 & $cli --select 2 @items
 ~~~
 
-JSONの number は1始まりです。同じ並びで再指定すると選択した1件だけ selected が true になります。常に unverified、enabled=false です。パスを含むため出力の共有には注意してください。失敗時は終了値2で部分リストを出しません。
+JSONのキーは小文字始まりのcamelCaseです。ルートは status、enabled、candidates、各候補は number、selected、path、isDirectory です。旧版の Path と IsDirectory は path と isDirectory に変更しました。number は1始まりです。同じ並びで再指定すると選択した1件だけ selected が true になります。常に unverified、enabled=false です。パスを含むため出力の共有には注意してください。失敗時は終了値2で部分リストを出しません。
 
 固定ドライブの絶対パス1～64件、各1024文字まで。UNC、相対パス、代替ストリーム、予約名、再解析ポイント、オフライン属性、大小文字を無視した重複等を拒否します。属性確認だけではドライブの再割当て、別名、検査中の差替えは防げません。パスを信頼情報に転用しないでください。
 
+## Windowsでの自動確認
+
+リポジトリ直下で PowerShell 7 から `pwsh -File .\plugin-catalog\test.ps1` を実行します。専用SDKを使う場合は `-SdkRoot .\out\sdk` を追加します。Windows CI の realtime ジョブでも同じスクリプトを実行します。
+
+Releaseビルドした Catalog.exe に空の一時ファイルとディレクトリだけを渡し、一覧、番号選択、JSONのキーと値、重複・不正パス・不正番号の拒否を確認します。拒否時は終了値2で標準出力が空であることも検証します。
+
 ## 次段階の接続方針（未実装）
+
+IProbeBroker、ProbeRequest、PluginClass は将来の設計用の型です。現在のCLIはこれらを使用せず、検査処理を起動しません。
 
 1. 明示的な検査許可を別に取り、IProbeBroker を介して1候補ずつ制限付き別プロセスへ渡す。起動前に最終パス・ファイルID・ハッシュを再検証し、バンドル内部の対象も同じ制約で確認する。DAW内ではロードしない。
 2. ワーカーは最小権限、ネットワーク禁止、Job Objectによる時間・メモリ・子プロセス制限を設ける。IPCでは版・要求ID・応答長・件数・文字列・クラスIDを検証する。異常終了やタイムアウトは隔離し自動再試行しない。現状は契約型のみ。
