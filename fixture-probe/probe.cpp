@@ -15,17 +15,6 @@ using namespace Steinberg;
 // One invocation owns one suspended child. Process exit closes the job and
 // all parent handles, including on failure. No arbitrary path or command.
 int wmain(int argc, wchar_t** argv) {
-    const std::wstring mode = argc == 1 ? L"list" : argv[1];
-    if (argc == 2 && mode == L"sid") {
-        PSID id = nullptr;
-        LPWSTR text = nullptr;
-        if (FAILED(DeriveAppContainerSidFromAppContainerName(L"DTM.Fixture.Probe", &id)) ||
-            !ConvertSidToStringSidW(id, &text)) return 6;
-        wprintf(L"%ls\n", text);
-        return 0;
-    }
-    if (argc > 2 || (mode != L"list" && mode != L"hang" && mode != L"crash" && mode != L"bad"))
-        return 2;
     wchar_t exe[MAX_PATH];
     DWORD n = GetModuleFileNameW(nullptr, exe, MAX_PATH);
     if (!n || n >= MAX_PATH) return 3;
@@ -33,6 +22,19 @@ int wmain(int argc, wchar_t** argv) {
     dir.resize(dir.find_last_of(L'\\')+1);
     auto worker = dir + L"worker.exe";
 
+    const auto folder = dir.substr(0, dir.size()-1);
+    const auto profile = L"DTM.Fixture." + folder.substr(folder.find_last_of(L'\\')+1);
+    const std::wstring mode = argc == 1 ? L"list" : argv[1];
+    if (argc == 2 && mode == L"sid") {
+        PSID id = nullptr;
+        LPWSTR text = nullptr;
+        if (FAILED(DeriveAppContainerSidFromAppContainerName(profile.c_str(), &id)) ||
+            !ConvertSidToStringSidW(id, &text)) return 6;
+        wprintf(L"%ls\n", text);
+        return 0;
+    }
+    if (argc > 2 || (mode != L"list" && mode != L"hang" && mode != L"crash" && mode != L"bad"))
+        return 2;
     HANDLE job = CreateJobObjectW(nullptr, nullptr);
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
     limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE |
@@ -47,7 +49,17 @@ int wmain(int argc, wchar_t** argv) {
     if (!CreatePipe(&reader, &writer, &sa, 4096) ||
         !SetHandleInformation(reader, HANDLE_FLAG_INHERIT, 0)) return 5;
     SECURITY_CAPABILITIES caps{};
-    if (FAILED(DeriveAppContainerSidFromAppContainerName(L"DTM.Fixture.Probe", &caps.AppContainerSid))) return 6;
+    HRESULT hr = CreateAppContainerProfile(profile.c_str(), L"Fixture", L"Ephemeral fixture",
+                                           nullptr, 0, &caps.AppContainerSid);
+    if (FAILED(hr)) {
+        fprintf(stderr, "profile failed %08lx\n", hr);
+        return 6;
+    }
+    struct Cleanup {
+        const wchar_t* name;
+        ~Cleanup() { DeleteAppContainerProfile(name); }
+    } cleanup{profile.c_str()};
+    if (GetFileAttributesW(worker.c_str()) == INVALID_FILE_ATTRIBUTES) return 36;
     STARTUPINFOEXW si{};
     si.StartupInfo.cb = sizeof si;
     SIZE_T bytes = 0;
@@ -64,7 +76,7 @@ int wmain(int argc, wchar_t** argv) {
     wchar_t env[] = L"SystemRoot=C:\\Windows\0";
     if (!CreateProcessW(worker.c_str(), cmd.data(), nullptr, nullptr, TRUE,
             CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW,
-            env, dir.c_str(), &si.StartupInfo, &pi)) {
+            env, L"C:\\Windows\\System32", &si.StartupInfo, &pi)) {
         fprintf(stderr, "AppContainer launch failed %lu\n", GetLastError());
         return 8;
     }
