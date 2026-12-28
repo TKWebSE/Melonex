@@ -73,10 +73,23 @@ int wmain(int argc, wchar_t** argv) {
 
     PROCESS_INFORMATION pi{};
     auto cmd = L"worker.exe " + mode + L" " + std::to_wstring(reinterpret_cast<uintptr_t>(writer));
-    wchar_t env[] = L"SystemRoot=C:\\Windows\0";
+    // Windows derives the container's private directories from the user profile.
+    // Copy only OS directory variables, never the runner's tokens or search path.
+    std::wstring env;
+    for (auto key : {L"ALLUSERSPROFILE", L"APPDATA", L"LOCALAPPDATA", L"ProgramData",
+                     L"SystemDrive", L"SystemRoot", L"TEMP", L"TMP", L"USERPROFILE", L"windir"}) {
+        wchar_t value[MAX_PATH];
+        DWORD size = GetEnvironmentVariableW(key, value, MAX_PATH);
+        if (!size || size >= MAX_PATH) return 37;
+        env += key;
+        env += L"=";
+        env += value;
+        env += L'\0';
+    }
+    env += L'\0';
     if (!CreateProcessW(worker.c_str(), cmd.data(), nullptr, nullptr, TRUE,
             CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW,
-            env, L"C:\\Windows\\System32", &si.StartupInfo, &pi)) {
+            env.data(), L"C:\\Windows\\System32", &si.StartupInfo, &pi)) {
         fprintf(stderr, "AppContainer launch failed %lu\n", GetLastError());
         return 8;
     }
