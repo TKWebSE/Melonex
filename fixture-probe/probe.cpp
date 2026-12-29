@@ -24,12 +24,26 @@ static int inspect(int argc, wchar_t** argv, PClassInfo& info, HRESULT& cleanup)
     wchar_t exe[MAX_PATH];
     DWORD n = GetModuleFileNameW(nullptr, exe, MAX_PATH);
     if (!n || n >= MAX_PATH) return 3;
-    std::wstring dir(exe);
-    dir.resize(dir.find_last_of(L'\\')+1);
-    auto worker = dir + L"worker.exe";
-
-    const auto folder = dir.substr(0, dir.size()-1);
-    const auto profile = L"DTM.Fixture." + folder.substr(folder.find_last_of(L'\\')+1);
+    const std::wstring original(exe);
+    const auto folder = original.substr(0, original.find_last_of(L'\\'));
+    Handle directory(CreateFileW(folder.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE,
+        nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+    BY_HANDLE_FILE_INFORMATION attrs{};
+    if (!GetFileInformationByHandle(directory, &attrs) || (attrs.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT))
+        return 38;
+    // Normalize both sides via pinned handles. Ancestor aliases are allowed,
+    // but the staging directory itself and the module must not be links.
+    constexpr DWORD flags = FILE_NAME_NORMALIZED | VOLUME_NAME_DOS;
+    wchar_t resolved[MAX_PATH+4];
+    DWORD length = GetFinalPathNameByHandleW(directory, resolved, MAX_PATH+4, flags);
+    if (!length || length >= MAX_PATH+4) return 38;
+    const std::wstring root(resolved, length);
+    if (root.size() < 7 || root.compare(0, 4, L"\\\\?\\") != 0 ||
+        root[5] != L':' || root[6] != L'\\') return 38;
+    const auto dir = root.substr(4) + L"\\";
+    const auto worker = dir + L"worker.exe";
+    if (worker.size() >= MAX_PATH) return 38;
+    const auto profile = L"DTM.Fixture." + root.substr(root.find_last_of(L'\\')+1);
     const std::wstring mode = argc == 1 ? L"list" : argv[1];
     if (argc == 2 && mode == L"sid") {
         PSID id = nullptr;
@@ -44,19 +58,15 @@ static int inspect(int argc, wchar_t** argv, PClassInfo& info, HRESULT& cleanup)
     if (argc > 2 || (mode != L"list" && mode != L"hang" && mode != L"crash" && mode != L"bad" &&
                      mode != L"identity" && mode != L"cleanup" && mode != L"status" && mode != L"init" && mode != L"lock"))
         return 2;
-    Handle directory(CreateFileW(folder.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE,
-        nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
-    BY_HANDLE_FILE_INFORMATION attrs{};
-    if (!GetFileInformationByHandle(directory, &attrs) || (attrs.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT))
-        return 38;
     const auto module = dir + L"Silent.vst3";
     Handle pinned(CreateFileW(module.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
                               FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
     if (!GetFileInformationByHandle(pinned, &attrs) || attrs.nNumberOfLinks != 1 ||
         (attrs.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))) return 14;
     wchar_t canonical[MAX_PATH+4];
-    DWORD size = GetFinalPathNameByHandleW(pinned, canonical, MAX_PATH+4, FILE_NAME_NORMALIZED);
-    if (!size || size >= MAX_PATH+4 || _wcsicmp(canonical, (L"\\\\?\\" + module).c_str())) return 14;
+    DWORD size = GetFinalPathNameByHandleW(pinned, canonical, MAX_PATH+4, flags);
+    if (!size || size >= MAX_PATH+4 ||
+        std::wstring(canonical, size) != root + L"\\Silent.vst3") return 14;
     if (mode == L"lock" && (!sharingDenied(module, GENERIC_WRITE) || !sharingDenied(module, DELETE)))
         return 39;
     Handle job(CreateJobObjectW(nullptr, nullptr));
@@ -80,6 +90,9 @@ static int inspect(int argc, wchar_t** argv, PClassInfo& info, HRESULT& cleanup)
         return 6;
     }
     Finally releaseProfile([&] {
+        // Close the kill-on-close job before attempting profile deletion,
+        // including when an explicit termination could not be confirmed.
+        job.reset();
         FreeSid(caps.AppContainerSid);
         for (int attempt = 0; attempt < 3; ++attempt) {
             cleanup = DeleteAppContainerProfile(profile.c_str());

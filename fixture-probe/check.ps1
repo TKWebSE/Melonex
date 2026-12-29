@@ -10,7 +10,10 @@ $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Componen
 if (!$vs) { throw 'MSVC x64 required' }
 Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
 Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
-$stage = [IO.Directory]::CreateTempSubdirectory('dtm-vst-').FullName
+$root = [IO.Directory]::CreateTempSubdirectory('dtm-vst-').FullName
+$parent = [IO.Directory]::CreateDirectory("$root\Long Parent Directory").FullName
+$leaf = "fixture-" + [guid]::NewGuid().ToString('N')
+$stage = [IO.Directory]::CreateDirectory("$parent\$leaf").FullName
 Push-Location $stage
 try {
     $flags = @('/nologo','/std:c++17','/EHsc','/MT','/O2','/DUNICODE','/D_UNICODE',"/I$include")
@@ -54,6 +57,49 @@ try {
     $data = $result | ConvertFrom-Json
     if ($data.classes.Count -ne 1 -or $data.classes[0].name -cne 'DTM Silent Fixture' -or
         $data.enabled -ne $false) { throw 'class list mismatch' }
+    # Launch by the supplied spelling, not a provider-resolved PowerShell path.
+    function Assert-Launch([string]$folder, [int]$expected, [string]$label) {
+        $start = [Diagnostics.ProcessStartInfo]::new("$folder\probe.exe")
+        $start.UseShellExecute = $false
+        $start.RedirectStandardOutput = $true
+        $child = [Diagnostics.Process]::Start($start)
+        try {
+            $output = $child.StandardOutput.ReadToEnd().Trim()
+            $child.WaitForExit()
+            if ($child.ExitCode -ne $expected -or
+                ($expected -eq 0 -and $output -cne $result) -or
+                ($expected -ne 0 -and $output)) {
+                throw "$label returned $($child.ExitCode) expected $expected"
+            }
+            Write-Host "PASS $label ($expected)"
+        } finally { $child.Dispose() }
+    }
+
+    $alias = "$root\ancestor"
+    [void](New-Item -ItemType Junction -Path $alias -Target $parent)
+    try { Assert-Launch "$alias\$leaf" 0 'ancestor junction' }
+    finally { [IO.Directory]::Delete($alias) }
+
+    $direct = "$root\direct"
+    [void](New-Item -ItemType Junction -Path $direct -Target $stage)
+    try { Assert-Launch $direct 38 'stage junction' }
+    finally { [IO.Directory]::Delete($direct) }
+
+    Add-Type -TypeDefinition @'
+using System.Runtime.InteropServices;
+using System.Text;
+public static class FixturePaths {
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+    public static extern uint GetShortPathName(string path, StringBuilder result, uint capacity);
+}
+'@
+    $short = [Text.StringBuilder]::new(1024)
+    $length = [FixturePaths]::GetShortPathName($stage, $short, 1024)
+    if (!$length -or $length -ge 1024) { throw 'Short path query failed' }
+    if ($short.ToString() -ine $stage) {
+        Assert-Launch $short.ToString() 0 '8.3 path'
+    } else { Write-Host 'SKIP no 8.3 alias on this volume' }
+
     $stream = [IO.File]::OpenWrite("$stage\Silent.vst3")
     try { $stream.WriteByte(0) } finally { $stream.Dispose() }
     Assert-Failure list 14
@@ -62,5 +108,7 @@ try {
     # Only the generated flat staging directory. Never recurse through links.
     foreach ($file in [IO.Directory]::GetFiles($stage)) { [IO.File]::Delete($file) }
     [IO.Directory]::Delete($stage)
+    [IO.Directory]::Delete($parent)
+    [IO.Directory]::Delete($root)
 }
 exit 0
