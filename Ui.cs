@@ -11,7 +11,7 @@ using System.Windows.Forms;
 // Design rules and tokens live in DESIGN.md. No web runtime and nothing here touches the audio thread.
 
 static class Theme {
-    internal const string AppName="DTM";
+    internal const string AppName="Sonaris";
     public static readonly Color Base=Color.FromArgb(11,14,20);
     public static readonly Color BaseTop=Color.FromArgb(19,24,34);
     public static readonly Color Card=Color.FromArgb(20,25,34);
