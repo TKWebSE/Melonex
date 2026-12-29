@@ -33,7 +33,7 @@ int wmain(int argc, wchar_t** argv) {
     DWORD low = 0, len = 0;
     Handle token;
     BOOL inJob = FALSE;
-    if (argc != 3 || !OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token.value) ||
+    if (argc != 4 || !OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token.value) ||
         !GetTokenInformation(token, TokenIsAppContainer, &low, sizeof low, &len) || !low ||
         !IsProcessInJob(GetCurrentProcess(), nullptr, &inJob) || !inJob)
         return 10;
@@ -56,10 +56,10 @@ int wmain(int argc, wchar_t** argv) {
     if (file == INVALID_HANDLE_VALUE || !GetFileInformationByHandle(file, &details) ||
         (details.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)) ||
         details.nNumberOfLinks != 1 || !matches(file)) return 14;
-    wchar_t canonical[MAX_PATH+4];
-    DWORD size = GetFinalPathNameByHandleW(file, canonical, MAX_PATH+4, FILE_NAME_NORMALIZED);
-    if (!size || size >= MAX_PATH+4 || _wcsicmp(canonical, (L"\\\\?\\" + path).c_str())) return 14;
-    HMODULE dll = LoadLibraryExW(canonical, nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    // Parent resolves the final path. Compare volume and file index on our own handle
+    // without granting this lowbox access to enumerate ancestor directories.
+    if (fileIdentity(details) != argv[3]) return 14;
+    HMODULE dll = LoadLibraryExW(path.c_str(), nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (!dll) return 15;
     Finally unload([&] { if (dll) FreeLibrary(dll); });
     auto init = reinterpret_cast<bool(*)()>(GetProcAddress(dll, "InitDll"));

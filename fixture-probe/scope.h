@@ -20,3 +20,9 @@ struct Handle {
     }
     ~Handle() { reset(); }
 };
+
+#include <string>
+inline std::wstring fileIdentity(const BY_HANDLE_FILE_INFORMATION& info) {
+    return std::to_wstring(info.dwVolumeSerialNumber) + L":" +
+           std::to_wstring(info.nFileIndexHigh) + L":" + std::to_wstring(info.nFileIndexLow);
+}

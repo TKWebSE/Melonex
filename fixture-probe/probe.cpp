@@ -54,6 +54,9 @@ static int inspect(int argc, wchar_t** argv, PClassInfo& info, HRESULT& cleanup)
                               FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
     if (!GetFileInformationByHandle(pinned, &attrs) || attrs.nNumberOfLinks != 1 ||
         (attrs.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))) return 14;
+    wchar_t canonical[MAX_PATH+4];
+    DWORD size = GetFinalPathNameByHandleW(pinned, canonical, MAX_PATH+4, FILE_NAME_NORMALIZED);
+    if (!size || size >= MAX_PATH+4 || _wcsicmp(canonical, (L"\\\\?\\" + module).c_str())) return 14;
     if (mode == L"lock" && (!sharingDenied(module, GENERIC_WRITE) || !sharingDenied(module, DELETE)))
         return 39;
     Handle job(CreateJobObjectW(nullptr, nullptr));
@@ -100,7 +103,8 @@ static int inspect(int argc, wchar_t** argv, PClassInfo& info, HRESULT& cleanup)
                                    &writer.value, sizeof writer.value, nullptr, nullptr)) return 7;
 
     PROCESS_INFORMATION pi{};
-    auto cmd = L"worker.exe " + mode + L" " + std::to_wstring(reinterpret_cast<uintptr_t>(writer.value));
+    auto cmd = L"worker.exe " + mode + L" " + std::to_wstring(reinterpret_cast<uintptr_t>(writer.value)) +
+               L" " + fileIdentity(attrs);
     // Windows derives the container's private directories from the user profile.
     // Copy only OS directory variables, never the runner's tokens or search path.
     std::wstring env;
