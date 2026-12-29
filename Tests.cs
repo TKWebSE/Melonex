@@ -155,6 +155,28 @@ class Tests {
             ui.ResetMix(new Mix(),null);
             ui.Close();
         }
+        string music=Studio.MusicFolder();
+        Ok(music==null || Directory.Exists(music),"music folder");
+        if(Directory.Exists(Environment.GetFolderPath(Environment.SpecialFolder.MyMusic)))
+            Ok(music==Environment.GetFolderPath(Environment.SpecialFolder.MyMusic),"music preferred");
+        using(var ui=new Studio()) {
+            Ok(ui.ExportStart()==music,"export start");
+            string dir=Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            string wav=Path.Combine(dir,"mix.wav");
+            ui.ResetMix(Demo.Create(),null);
+            string offered=null;
+            ui.PickExportPath=start=>{ offered=start; return wav; };
+            Ok(ui.Save(true,true) && offered==music && File.Exists(wav),"export from music");
+            Ok(ui.ExportStart()==dir,"export remembers folder");
+            Reject(()=>ui.Save(true,true));
+            Ok(Directory.GetFiles(dir).Length==1,"export keeps existing file");
+            ui.PickExportPath=start=>null;
+            Ok(!ui.Save(true,true),"export cancel");
+            File.Delete(wav); Directory.Delete(dir);
+            Ok(ui.ExportStart()==music,"export folder gone");
+            ui.ResetMix(new Mix(),null);
+        }
         string png=Path.Combine(Path.GetTempPath(),Guid.NewGuid()+".png");
         Studio.Snapshot(png);
         using(var image=Image.FromFile(png)) {

@@ -290,6 +290,10 @@ sealed partial class Studio : Form {
         Stop();
         string path=file;
         if(choose || path==null) {
+            if(export && PickExportPath!=null) {
+                path=PickExportPath(ExportStart());
+                if(path==null) return false;
+            } else
 #if M15
             if(!export && PickProjectPath!=null) {
                 path=PickProjectPath();
@@ -299,6 +303,8 @@ sealed partial class Studio : Form {
 #else
             using(var d=new SaveFileDialog{Filter=export?"WAV|*.wav":"DTM|*.dtm",OverwritePrompt=false}) {
 #endif
+                string start=export ? ExportStart() : null;
+                if(start!=null) d.InitialDirectory=start;
                 if(d.ShowDialog(this)!=DialogResult.OK) return false;
                 path=d.FileName;
             }
@@ -314,8 +320,26 @@ sealed partial class Studio : Form {
         Project.Save(path,mix,export,replace);
 #endif
         if(!export) { dirty=false; file=path; }
+        else lastExport=Path.GetDirectoryName(Path.GetFullPath(path));
         UpdateTime();
         return true;
+    }
+    string lastExport;
+    internal Func<string,string> PickExportPath;
+    // WAV export opens in the folder used last in this session, otherwise in Windows "Music".
+    internal string ExportStart() {
+        if(lastExport!=null && Directory.Exists(lastExport)) return lastExport;
+        return MusicFolder();
+    }
+    // Known Music folder (follows OneDrive or other redirection); Documents if Music is missing or unreadable.
+    internal static string MusicFolder() {
+        foreach(var folder in new[]{Environment.SpecialFolder.MyMusic,Environment.SpecialFolder.MyDocuments}) {
+            try {
+                string path=Environment.GetFolderPath(folder,Environment.SpecialFolderOption.DoNotVerify);
+                if(!String.IsNullOrEmpty(path) && Directory.Exists(path)) return path;
+            } catch(Exception) { }
+        }
+        return null;
     }
 #if M15
     internal void Poll() {
