@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Runtime.InteropServices;
@@ -297,9 +298,13 @@ sealed class Fader : Control, IAnimated {
         Margin=new Padding(0,0,6,0);
         AccessibleRole=AccessibleRole.Slider;
     }
+    [Browsable(false),DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public int Minimum { get { return min; } set { min=value; Value=Math.Max(this.value,value); } }
+    [Browsable(false),DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public int Maximum { get { return max; } set { max=value; Value=Math.Min(this.value,value); } }
+    [Browsable(false),DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public int Origin { get { return origin; } set { origin=value; Invalidate(); } }
+    [Browsable(false),DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public int Value {
         get { return value; }
         set {
@@ -400,7 +405,9 @@ sealed class Scrubber : Control {
         AccessibleRole=AccessibleRole.Slider;
         AccessibleName="再生位置";
     }
+    [Browsable(false),DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public int Maximum { get { return maximum; } set { maximum=Math.Max(1,value); if(this.value>maximum) this.value=maximum; Invalidate(); } }
+    [Browsable(false),DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public int Value {
         get { return value; }
         set { int v=Math.Max(0,Math.Min(maximum,value)); if(v==this.value) return; this.value=v; Invalidate(); }
@@ -514,6 +521,7 @@ sealed class TrackRow : Control, IAnimated {
         Gain.Location=new Point(14,Height-52);
         Pan.Location=new Point(14,Height-28);
     }
+    [Browsable(false),DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public bool Selected {
         get { return selected; }
         set { if(selected==value) return; selected=value; Motion.Start(this); }

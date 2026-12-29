@@ -3,6 +3,7 @@ using System.Drawing;
 using System.Windows.Forms;
 using System.IO;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
 
 sealed partial class Studio : Form {
     internal Mix mix=new Mix();
@@ -509,7 +510,7 @@ sealed partial class Studio : Form {
             studio.ResetMix(Demo.Create(),null);
             studio.file="Demo_Song.dtm2";
             studio.Show();
-            studio.ClientSize=new Size(1320,800);
+            studio.ForceSize(1320,800);
             Application.DoEvents();
             studio.Snap();
             studio.Jump(6*48000+12000);
@@ -525,6 +526,23 @@ sealed partial class Studio : Form {
         }
     }
     partial void Snap();
+    bool unclamped;
+    [StructLayout(LayoutKind.Sequential)] struct MinMaxInfo { public Point Reserved, MaxSize, MaxPosition, MinTrack, MaxTrack; }
+    [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr window,IntPtr after,int x,int y,int width,int height,int flags);
+    protected override void WndProc(ref Message m) {
+        base.WndProc(ref m);
+        // Snapshot only: let the window exceed a small CI desktop (WM_GETMINMAXINFO).
+        if(unclamped && m.Msg==0x24) {
+            var info=(MinMaxInfo)Marshal.PtrToStructure(m.LParam,typeof(MinMaxInfo));
+            info.MaxTrack=info.MaxSize=new Point(8192,8192);
+            Marshal.StructureToPtr(info,m.LParam,false);
+        }
+    }
+    void ForceSize(int width,int height) {
+        unclamped=true;
+        try { SetWindowPos(Handle,IntPtr.Zero,0,0,width,height,0x0014); } catch(Exception) { }
+        if(ClientSize.Width<width || ClientSize.Height<height) ClientSize=new Size(width,height);
+    }
     [STAThread] static void Main(string[] args) {
 #if M15
         ApplicationConfiguration.Initialize();
