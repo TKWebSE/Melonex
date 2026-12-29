@@ -125,13 +125,12 @@ static class MidiPlaybackChecks {
             ui.PickProjectPath=()=>path;
             ui.Show(); Application.DoEvents();
             void Press(string text) {
-                var button=ui.Controls.OfType<FlowLayoutPanel>().SelectMany(p=>p.Controls.OfType<Button>())
-                    .Single(x=>x.Text==text);
+                var button=ui.Everything(ui).OfType<Button>().Single(x=>x.Text==text);
                 Check(button.Enabled && button.Visible && button.Right<=button.Parent.ClientSize.Width,"button");
                 button.PerformClick();
             }
             void MeterDisplay() {
-                Check(ui.Controls.OfType<FlowLayoutPanel>().SelectMany(p=>p.Controls.OfType<ComboBox>())
+                Check(ui.Everything(ui).OfType<ComboBox>()
                     .Any(c=>c.Text.Contains("6/8") && c.Text.Contains("メタ 1 件除外")),"meter display");
             }
             Press("MIDI 読込");

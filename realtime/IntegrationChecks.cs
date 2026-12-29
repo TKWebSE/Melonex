@@ -96,18 +96,17 @@ static class IntegrationChecks {
             ui.PickProjectPath=()=>saved;
             ui.Show();
             Application.DoEvents();
-            var panel=ui.Controls.OfType<FlowLayoutPanel>().Single(p=>p.Controls.OfType<Button>().Any(b=>b.Text=="位置で分割"));
+            var panel=ui.Command("位置で分割").Parent;
             void Click(string label) {
                 var b=panel.Controls.OfType<Button>().Single(x=>x.Text==label);
-                Check(b.Visible && b.Bottom<=panel.Height && b.Right<=panel.Width,"button layout");
+                Check(b.Visible && b.Bottom<=panel.ClientSize.Height && b.Right<=panel.ClientSize.Width,"button layout");
                 b.PerformClick();
             }
             panel.Controls.OfType<ComboBox>().Single().Focus();
             Check(!ui.ClipKeys,"combo focus");
-            var row=ui.Controls.OfType<FlowLayoutPanel>().Single(p=>p.AutoScroll).Controls[0];
-            row.Controls.OfType<NumericUpDown>().First().Focus();
-            Check(!ui.ClipKeys,"numeric focus");
-            var bar=ui.Controls.OfType<FlowLayoutPanel>().Single(p=>p.Controls.Cast<Control>().Any(b=>b.Text=="保存"));
+            ui.Row(0).Gain.Focus();
+            Check(!ui.ClipKeys,"fader focus");
+            var bar=ui.Command("保存").Parent;
             bool Enabled(string label)=>bar.Controls.Cast<Control>().Single(b=>b.Text==label).Enabled;
             ui.Jump(200); Click("位置で分割");
             Check(Enabled("保存") && !Enabled("＋ WAV") && Enabled("別名保存"),"arranged actions");

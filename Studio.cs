@@ -2,15 +2,30 @@
 using System.Drawing;
 using System.Windows.Forms;
 using System.IO;
+using System.Collections.Generic;
 
 sealed partial class Studio : Form {
     internal Mix mix=new Mix();
     readonly Player player=new Player();
     readonly Timer timer=new Timer{Interval=40};
     readonly FlowLayoutPanel lanes=new FlowLayoutPanel{Dock=DockStyle.Fill,AutoScroll=true,
-        FlowDirection=FlowDirection.TopDown,WrapContents=false};
-    readonly TrackBar seek=new TrackBar{Dock=DockStyle.Top,Maximum=1,TickStyle=TickStyle.None};
-    readonly Label status=new Label{Dock=DockStyle.Top,Height=32,TextAlign=ContentAlignment.MiddleLeft};
+        FlowDirection=FlowDirection.TopDown,WrapContents=false,BackColor=Theme.Base,Padding=new Padding(Theme.Gap,4,0,Theme.Gap)};
+    readonly Scrubber seek=new Scrubber{Dock=DockStyle.Top};
+    readonly Label status=new Label{Dock=DockStyle.Bottom,Height=28,TextAlign=ContentAlignment.MiddleLeft,
+        BackColor=Theme.BaseTop,ForeColor=Theme.TextDim,Font=Theme.Small,UseMnemonic=false};
+    readonly FlowLayoutPanel bar=new FlowLayoutPanel{WrapContents=false,BackColor=Theme.BaseTop};
+    readonly FlowLayoutPanel transport=new FlowLayoutPanel{WrapContents=false,BackColor=Theme.BaseTop};
+    readonly Panel header=new Panel{Dock=DockStyle.Top,Height=64,BackColor=Theme.BaseTop};
+    readonly Panel side=new Panel{Dock=DockStyle.Right,Width=SideWidth,BackColor=Theme.Base};
+    readonly FlowLayoutPanel cards=new FlowLayoutPanel{FlowDirection=FlowDirection.TopDown,WrapContents=false,
+        AutoScroll=true,BackColor=Theme.Base,Padding=new Padding(0,4,0,0)};
+    readonly Card projectCard=new Card("プロジェクト"), trackCard=new Card("選択中のトラック");
+    readonly Caption projectInfo=new Caption("",CardWidth-24), trackInfo=new Caption("",CardWidth-24);
+    readonly Readout clock=new Readout();
+    GlassButton play, panelToggle;
+    const int SideWidth=312, CardWidth=288;
+    float sideShown=1, sideTarget=1;
+    int pick=-1;
     int frame;
     bool dirty;
     string file;
@@ -21,23 +36,58 @@ sealed partial class Studio : Form {
 #else
     internal Studio() {
 #endif
-        Text="DTM   /   48 kHz   •   PCM 16";
-        Font=new Font("Yu Gothic UI",10);
-        BackColor=Color.FromArgb(22,26,36); ForeColor=Color.WhiteSmoke;
-        ClientSize=new Size(990,540); MinimumSize=new Size(920,400);
-        var bar=new FlowLayoutPanel{Dock=DockStyle.Top,Height=54};
-        Controls.AddRange(new Control[]{lanes,seek,status,bar});
+        Text=Theme.AppName+"   /   48 kHz   •   PCM 16";
+        Font=Theme.Ui;
+        BackColor=Theme.Base; ForeColor=Theme.Text;
+        ClientSize=new Size(1320,800); MinimumSize=new Size(1040,600);
+        KeyPreview=false;
+        Theme.Smooth(lanes); Theme.Smooth(cards);
+        var center=new Panel{Dock=DockStyle.Fill,BackColor=Theme.Base};
+        center.Controls.Add(lanes);
+        center.Controls.Add(seek);
+        side.Controls.Add(cards);
+        side.Resize+=(o,e)=>LayoutSide();
+        Controls.AddRange(new Control[]{center,side,status,header});
+        header.Controls.AddRange(new Control[]{bar,transport});
+        header.Paint+=PaintHeader;
+        header.Layout+=(o,e)=>LayoutHeader();
+        lanes.Paint+=PaintEmpty;
+        lanes.Resize+=(o,e)=>FitRows();
+        lanes.Layout+=(o,e)=>AlignRuler();
+        Tool(bar,"新規",()=>{ if(CanLeave()) ResetMix(new Mix(),null); });
+        Tool(bar,"開く",Open);
+        Tool(bar,"保存",()=>Save(false,false));
+        Tool(bar,"別名保存",()=>Save(false,true));
+        var add=Tool(bar,"＋ WAV",Import);
+        add.Primary=true;
+        Tool(bar,"WAV 出力",()=>Save(true,true));
+        var home=Tool(transport,"先頭",()=>Jump(0));
+        home.Icon=Glyph.ToStart; home.IconOnly=true; home.Round=true; home.Size=new Size(40,40);
+        play=Tool(transport,"再生 / 停止",Toggle);
+        play.Icon=Glyph.Play; play.IconOnly=true; play.Round=true; play.Primary=true; play.Size=new Size(48,48);
+        home.Margin=new Padding(0,4,8,0); play.Margin=new Padding(0,2,12,0);
+        clock.Margin=new Padding(0,2,0,0);
+        transport.Controls.Add(clock);
+        panelToggle=Tool(header,"パネル",ToggleSide);
+        panelToggle.Icon=Glyph.Panel;
+        panelToggle.Fit();
+        foreach(var b in new[]{home,play,panelToggle}) b.BackColor=Theme.BaseTop;
+        var tips=new ToolTip();
+        tips.SetToolTip(home,"先頭へ (Ctrl+Home)");
+        tips.SetToolTip(play,"再生 / 停止 (Space)");
+        tips.SetToolTip(panelToggle,"サイドパネルの表示切替 (Ctrl+I)");
+        tips.SetToolTip(seek,"クリック・ドラッグで再生位置を移動。←→で0.1秒、Shift+←→で1秒");
+        projectCard.Body.Controls.Add(projectInfo);
+        projectInfo.Height=58;
+        trackCard.Body.Controls.Add(trackInfo);
+        trackInfo.Height=58;
+        AddCard(trackCard);
 #if M15
         SetupEditor(bar);
 #endif
-        ButtonFor(bar,"新規",()=>{ if(CanLeave()) ResetMix(new Mix(),null); });
-        ButtonFor(bar,"開く",Open);
-        ButtonFor(bar,"＋ WAV",Import);
-        ButtonFor(bar,"保存",()=>Save(false,false));
-        ButtonFor(bar,"別名保存",()=>Save(false,true));
-        ButtonFor(bar,"WAV 出力",()=>Save(true,true));
-        ButtonFor(bar,"先頭",()=>Jump(0));
-        ButtonFor(bar,"再生 / 停止",Toggle);
+        AddCard(projectCard);
+        bar.ControlAdded+=(o,e)=>LayoutHeader();
+        LayoutHeader();
         seek.Scroll+=(o,e)=>Safe(()=>Jump(seek.Value));
 #if M15
         timer.Tick+=(o,e)=>Poll();
@@ -52,6 +102,107 @@ sealed partial class Studio : Form {
         FormClosed+=(o,e)=>timer.Dispose();
         RefreshTracks();
     }
+    protected override void OnHandleCreated(EventArgs e) {
+        base.OnHandleCreated(e);
+        Theme.DarkTitle(Handle);
+    }
+    // Side-panel cards are added top to bottom in call order.
+    void AddCard(Card card) {
+        card.Width=CardWidth;
+        cards.Controls.Add(card);
+        card.Fit();
+    }
+    void LayoutSide() {
+        cards.SetBounds(side.Width-SideWidth+12,0,SideWidth-12,side.Height);
+    }
+    void FitCards() {
+        foreach(Control c in cards.Controls) { var card=c as Card; if(card!=null) card.Fit(); }
+    }
+    internal bool SideOpen { get { return sideTarget>0; } }
+    internal void ToggleSide() {
+        sideTarget=sideTarget>0 ? 0 : 1;
+        if(sideTarget>0) { side.Visible=true; cards.Visible=true; }
+        Motion.Start(new SideMotion(this));
+    }
+    sealed class SideMotion : IAnimated {
+        readonly Studio ui;
+        public SideMotion(Studio owner) { ui=owner; }
+        public bool Step() {
+            if(ui.IsDisposed) return false;
+            ui.sideShown=Motion.Toward(ui.sideShown,ui.sideTarget,0.25f);
+            ui.side.Width=(int)Math.Round(SideWidth*ui.sideShown);
+            if(ui.sideShown==0) { ui.cards.Visible=false; ui.side.Visible=false; }
+            return ui.sideShown!=ui.sideTarget;
+        }
+    }
+    void LayoutHeader() {
+        if(panelToggle==null) return;
+        int h=header.Height;
+        bar.Size=bar.GetPreferredSize(Size.Empty);
+        transport.Size=transport.GetPreferredSize(Size.Empty);
+        bar.Location=new Point(116,(h-bar.Height)/2);
+        // Narrow windows: the panel toggle drops its label before anything overlaps.
+        bool compact=header.Width<bar.Right+transport.Width+150;
+        if(panelToggle.IconOnly!=compact) {
+            panelToggle.IconOnly=compact;
+            if(compact) panelToggle.Size=new Size(36,32); else panelToggle.Fit();
+            panelToggle.Invalidate();
+        }
+        panelToggle.Location=new Point(header.Width-panelToggle.Width-16,(h-panelToggle.Height)/2);
+        int x=Math.Max(bar.Right+24,(header.Width-transport.Width)/2);
+        x=Math.Min(x,panelToggle.Left-transport.Width-16);
+        transport.Location=new Point(Math.Max(bar.Right+12,x),(h-transport.Height)/2);
+    }
+    void PaintHeader(object sender,PaintEventArgs e) {
+        var g=e.Graphics;
+        using(var pen=new Pen(Theme.Stroke)) g.DrawLine(pen,0,header.Height-1,header.Width,header.Height-1);
+        g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        using(var brush=new SolidBrush(Theme.Accent)) {
+            int[] bars={8,16,24,12,18};
+            for(int i=0;i<bars.Length;i++) g.FillRectangle(brush,18+i*5,header.Height/2-bars[i]/2,3,bars[i]);
+        }
+        Theme.Label(g,Theme.AppName,Theme.Bold,new Rectangle(48,0,66,header.Height),Theme.Text,TextFormatFlags.VerticalCenter|TextFormatFlags.Left);
+    }
+    void PaintEmpty(object sender,PaintEventArgs e) {
+        if(lanes.Controls.Count>0) return;
+        var r=new Rectangle(lanes.ClientSize.Width/2-220,lanes.ClientSize.Height/2-70,440,140);
+        Theme.Glass(e.Graphics,r,Theme.Card,10);
+        GlassButton.Draw(e.Graphics,Glyph.Plus,new Rectangle(r.X+r.Width/2-9,r.Y+22,18,18),Theme.Accent);
+        Theme.Label(e.Graphics,"トラックがありません",Theme.Bold,new Rectangle(r.X,r.Y+50,r.Width,24),Theme.Text,TextFormatFlags.HorizontalCenter);
+        Theme.Label(e.Graphics,"「＋ WAV」で 48 kHz・16 bit PCM の WAV を追加するか、プロジェクトを開きます。",Theme.Small,
+            new Rectangle(r.X+16,r.Y+80,r.Width-32,40),Theme.TextDim,TextFormatFlags.HorizontalCenter|TextFormatFlags.WordBreak);
+    }
+    void FitRows() {
+        int w=lanes.ClientSize.Width-lanes.Padding.Horizontal-Theme.Gap;
+        foreach(Control row in lanes.Controls) row.Width=Math.Max(Lanes.Header+120,w);
+        lanes.Invalidate();
+        AlignRuler();
+    }
+    void AlignRuler() {
+        seek.LeftInset=Lanes.Header+lanes.Padding.Left;
+        seek.RightInset=lanes.Width-lanes.ClientSize.Width+Theme.Gap*2;
+        seek.Invalidate();
+    }
+    // Every visible command, wherever it sits in the layout.
+    internal IEnumerable<Control> Everything(Control root) {
+        foreach(Control c in root.Controls) {
+            yield return c;
+            foreach(var inner in Everything(c)) yield return inner;
+        }
+    }
+    internal Button Command(string text) {
+        foreach(var c in Everything(this)) { var b=c as Button; if(b!=null && b.Text==text) return b; }
+        return null;
+    }
+    internal Scrubber Seek { get { return seek; } }
+    internal TrackRow Row(int index) { return (TrackRow)lanes.Controls[index]; }
+    GlassButton Tool(Control panel,string text,Action action) {
+        var b=new GlassButton{Text=text};
+        b.Fit();
+        b.Click+=(o,e)=>Safe(action);
+        panel.Controls.Add(b);
+        return b;
+    }
     void Safe(Action a) {
         try { a(); } catch(Exception ex) {
             try { Stop(); } catch(Exception cleanup) { ex=new AggregateException(ex,cleanup); }
@@ -59,15 +210,12 @@ sealed partial class Studio : Form {
                 ex is InvalidDataException || ex is EndOfStreamException ? "データ形式や長さを確認してください。WAV は 48 kHz・16 bit PCM のみ対応です。" :
                 ex is IOException ? "ファイルの競合、空き容量、使用状況を確認してください。" :
                 "操作に失敗しました。";
-            MessageBox.Show(this,reason+"\n"+ex.Message,"DTM",MessageBoxButtons.OK,MessageBoxIcon.Error);
+            MessageBox.Show(this,reason+"\n"+ex.Message,Theme.AppName,MessageBoxButtons.OK,MessageBoxIcon.Error);
         }
     }
     Button ButtonFor(Control panel,string text,Action action) {
-        var b=new Button{Text=text,Width=102,Height=38,FlatStyle=FlatStyle.Flat,
-            BackColor=Color.FromArgb(37,58,77)};
-        b.FlatAppearance.BorderSize=0;
-        b.Click+=(o,e)=>Safe(action);
-        panel.Controls.Add(b);
+        var b=Tool(panel,text,action);
+        b.Margin=new Padding(0,0,6,6);
         return b;
     }
     internal static bool ResolveChanges(DialogResult choice,Func<bool> save) {
@@ -75,7 +223,7 @@ sealed partial class Studio : Form {
     }
     bool CanLeave() {
         if(!dirty) return true;
-        var choice=MessageBox.Show(this,"変更を保存しますか？\n「いいえ」で変更を破棄します。","DTM",
+        var choice=MessageBox.Show(this,"変更を保存しますか？\n「いいえ」で変更を破棄します。",Theme.AppName,
             MessageBoxButtons.YesNoCancel,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button3);
         return ResolveChanges(choice,()=>Save(false,false));
     }
@@ -155,7 +303,7 @@ sealed partial class Studio : Form {
             }
         }
         bool replace=!export && File.Exists(path);
-        if(replace && MessageBox.Show(this,path+"\n既存のファイルを置き換えますか？","DTM",
+        if(replace && MessageBox.Show(this,path+"\n既存のファイルを置き換えますか？",Theme.AppName,
             MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)
             return false;
 #if M15
@@ -233,60 +381,87 @@ sealed partial class Studio : Form {
         if(!seek.Capture || !player.Running)
 #endif
             seek.Value=Math.Min(frame,seek.Maximum);
-        status.Text=String.Format("   {0}    {1:F2} / {2:F2} 秒     |     {3}   {4}      Space 再生/停止（ボタン・入力欄以外）    Ctrl+S 保存",
-            player.Running?"再生中":"停止",frame/48000.0,mix.Frames/48000.0,
+        bool running=player.Running;
+        status.Text=String.Format("   {0}    {1:F2} / {2:F2} 秒     |     {3}   {4}      Space 再生/停止（ボタン・入力欄以外）    Ctrl+S 保存    Ctrl+I パネル",
+            running?"再生中":"停止",frame/48000.0,mix.Frames/48000.0,
             Path.GetFileName(file)??"新規",dirty?"* 未保存":"");
+        clock.Set(Theme.Clock(seek.Value),Theme.Clock(mix.Frames),running);
+        if(play!=null && play.Icon!=(running?Glyph.Stop:Glyph.Play)) { play.Icon=running?Glyph.Stop:Glyph.Play; play.Invalidate(); }
 #if M15
         UpdateActions();
-        Text=(Arranged?"DTM   /   クリップ配置・DTM2保存対応   /   ":"DTM   /   ")+(fault ?? player.Status)+(player.Pending?"   シーク待機中":"");
-        foreach(Control row in lanes.Controls)
-            foreach(Control child in row.Controls)
-                if(child is Panel) child.Invalidate();
-#else
-        lanes.Invalidate(true);
+        Text=(Arranged?Theme.AppName+"   /   クリップ配置・DTM2保存対応   /   ":Theme.AppName+"   /   ")+(fault ?? player.Status)+(player.Pending?"   シーク待機中":"");
 #endif
+        int length=Math.Max(1,mix.Frames);
+        double at=seek.Value/(double)length;
+        bool solo=mix.Exists(t=>t.Solo);
+        foreach(Control c in lanes.Controls) {
+            var row=c as TrackRow;
+            if(row==null) continue;
+            row.SetPosition(at);
+            float level=0;
+            if(running && !row.Track.Mute && (!solo || row.Track.Solo)) {
+                int col=(int)Math.Min(Lanes.Columns-1,(long)seek.Value*Lanes.Columns/length);
+                level=(float)Math.Sqrt(row.Peaks[col]/32768.0)*row.Track.Gain/100f;
+            }
+            row.SetLevel(level);
+        }
+        UpdateInfo();
     }
+    void UpdateInfo() {
+        int bytes=0;
+        foreach(var t in mix) bytes+=t.Audio.Length;
+        projectInfo.Text=String.Format("{0}\n{1} トラック  ·  {2}  ·  {3:F1} / 64 MiB\n48 kHz  ·  16 bit PCM  ·  ステレオ出力",
+            Path.GetFileName(file)??"新規プロジェクト",mix.Count,Theme.Clock(mix.Frames),bytes/1048576.0);
+        if(pick>=0 && pick<mix.Count) {
+            var t=mix[pick];
+            trackInfo.Text=String.Format("{0}\n{1}  ·  {2}\n音量 {3}%  ·  パン {4}{5}{6}",t.Name,t.Channels==1?"モノ":"ステレオ",
+                Theme.Clock(t.Frames),t.Gain,t.Pan==0?"C":(t.Pan<0?"L":"R")+Math.Abs(t.Pan),t.Mute?"  ·  消音":"",t.Solo?"  ·  ソロ":"");
+        } else trackInfo.Text="トラック名か波形をクリックすると、ここに詳細が出ます。";
+    }
+    void SelectTrack(int index) {
+        pick=index;
+        foreach(Control c in lanes.Controls) { var row=c as TrackRow; if(row!=null) row.Selected=row.Index==index; }
+        UpdateInfo();
+    }
+    partial void DecorateRow(TrackRow row);
+    partial void LaneClicked(TrackRow row,int target);
     void RefreshTracks() {
 #if M15
         RefreshChoices();
 #endif
+        lanes.SuspendLayout();
         while(lanes.Controls.Count>0) lanes.Controls[0].Dispose();
         int length=mix.Frames;
         seek.Maximum=Math.Max(1,length);
         frame=Math.Min(frame,length);
-        foreach(var t in mix) {
-            var row=new FlowLayoutPanel{Width=866,Height=88,Padding=new Padding(6),
-                BackColor=Color.FromArgb(34,40,53)};
-            var name=new Label{Text=t.Name,Width=146,AutoEllipsis=true,Height=46,UseMnemonic=false};
-            var gain=new NumericUpDown{Maximum=200,Value=t.Gain,Width=64};
-            var pan=new NumericUpDown{Minimum=-100,Maximum=100,Value=t.Pan,Width=64};
-            var mute=new CheckBox{Text="消音",Checked=t.Mute,Width=65};
-            var solo=new CheckBox{Text="ソロ",Checked=t.Solo,Width=60};
-            gain.ValueChanged+=(o,e)=>{t.Gain=(int)gain.Value; Changed();};
-            pan.ValueChanged+=(o,e)=>{t.Pan=(int)pan.Value; Changed();};
-            mute.CheckedChanged+=(o,e)=>{t.Mute=mute.Checked; Changed();};
+        if(pick>=mix.Count) pick=mix.Count-1;
+        if(pick<0 && mix.Count>0) pick=0;
+        for(int index=0;index<mix.Count;index++) {
+            var t=mix[index];
+            var row=new TrackRow(t,index);
+            row.Length=Math.Max(1,length);
+            var gain=row.Gain; var pan=row.Pan; var mute=row.MuteToggle; var solo=row.SoloToggle;
+            gain.ValueChanged+=(o,e)=>{t.Gain=gain.Value; Changed();};
+            pan.ValueChanged+=(o,e)=>{t.Pan=pan.Value; Changed();};
+            mute.CheckedChanged+=(o,e)=>{t.Mute=mute.Checked; Changed(); row.Invalidate();};
             solo.CheckedChanged+=(o,e)=>{t.Solo=solo.Checked; Changed();};
-            var wave=new Panel{Width=203,Height=64,BackColor=BackColor};
-            int[] peaks=new int[203];
 #if M15
-            Peaks(t,length,peaks);
+            Peaks(t,length,row.Peaks);
 #else
+            int[] peaks=row.Peaks;
             for(int i=0;i<t.Frames;i++) {
-                int x=(int)(i*203L/length);
+                int x=(int)(i*(long)Lanes.Columns/Math.Max(1,length));
                 for(int c=0;c<t.Channels;c++)
                     peaks[x]=Math.Max(peaks[x],Math.Abs((int)BitConverter.ToInt16(t.Audio,2*(i*t.Channels+c))));
             }
+            row.ClipStarts=new long[]{0};
+            row.ClipEnds=new long[]{t.Frames};
+            row.ClipIds=new string[]{null};
 #endif
-            wave.Paint+=(o,e)=>{
-                for(int i=0;i<203;i++) if(peaks[i]>0)
-                    e.Graphics.DrawLine(Pens.Turquoise,i,31-(int)(30*Math.Sqrt(peaks[i]/32768.0)),i,33+(int)(30*Math.Sqrt(peaks[i]/32768.0)));
-                int x=(int)(frame*202L/length);
-                e.Graphics.DrawLine(Pens.White,x,0,x,63);
-            };
-            wave.MouseDown+=(o,e)=>Safe(()=>Jump((int)(e.X*(long)length/203)));
-            row.Controls.AddRange(new Control[]{name,new Label{Text="音量%",Width=51},gain,
-                new Label{Text="パン",Width=40},pan,mute,solo,wave});
-            var remove=ButtonFor(row,"削除",()=>{
+            DecorateRow(row);
+            row.Seeked=(r,target)=>Safe(()=>{ LaneClicked(r,target); Jump(target); });
+            row.Picked=r=>SelectTrack(r.Index);
+            row.Remove.Click+=(o,e)=>Safe(()=>{
 #if M15
                 RequirePlain();
 #endif
@@ -297,10 +472,14 @@ sealed partial class Studio : Form {
                 RefreshTracks();
             });
 #if M15
-            remove.Enabled=!Arranged;
+            row.Remove.Enabled=!Arranged;
 #endif
+            row.Selected=index==pick;
             lanes.Controls.Add(row);
         }
+        lanes.ResumeLayout();
+        FitRows();
+        FitCards();
         UpdateTime();
     }
     protected override bool ProcessCmdKey(ref Message msg,Keys key) {
@@ -315,8 +494,37 @@ sealed partial class Studio : Form {
 #endif
         if(key==Keys.Space && !(ActiveControl is ButtonBase) && !(ActiveControl is NumericUpDown)) { Safe(Toggle); return true; }
         if(key==(Keys.Control|Keys.S)) { Safe(()=>Save(false,false)); return true; }
+        if(key==(Keys.Control|Keys.I)) { ToggleSide(); return true; }
+        if(key==(Keys.Control|Keys.Home)) { Safe(()=>Jump(0)); return true; }
         return base.ProcessCmdKey(ref msg,key);
     }
+    // Renders the window with fictional synthesized material, for README screenshots and review.
+    internal static void Snapshot(string path) {
+        Motion.Reduced=true;
+        using(var studio=new Studio()) {
+            // Borderless so a small CI desktop does not clamp the window below its design size.
+            studio.FormBorderStyle=FormBorderStyle.None;
+            studio.StartPosition=FormStartPosition.Manual;
+            studio.Location=new Point(0,0);
+            studio.ResetMix(Demo.Create(),null);
+            studio.file="Demo_Song.dtm2";
+            studio.Show();
+            studio.ClientSize=new Size(1320,800);
+            Application.DoEvents();
+            studio.Snap();
+            studio.Jump(6*48000+12000);
+            studio.SelectTrack(1);
+            studio.UpdateTime();
+            Application.DoEvents();
+            using(var bmp=new Bitmap(studio.ClientSize.Width,studio.ClientSize.Height)) {
+                studio.DrawToBitmap(bmp,new Rectangle(Point.Empty,studio.ClientSize));
+                bmp.Save(path,System.Drawing.Imaging.ImageFormat.Png);
+            }
+            studio.dirty=false;
+            studio.Close();
+        }
+    }
+    partial void Snap();
     [STAThread] static void Main(string[] args) {
 #if M15
         ApplicationConfiguration.Initialize();
@@ -327,6 +535,7 @@ sealed partial class Studio : Form {
 #else
         Application.EnableVisualStyles();
 #endif
+        if(args.Length==2 && args[0]=="--snapshot") { Snapshot(args[1]); return; }
         using(var studio=new Studio()) {
             if(args.Length==1 && args[0]=="--smoke")
                 studio.Shown+=(o,e)=>studio.BeginInvoke(new Action(studio.Close));

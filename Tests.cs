@@ -119,5 +119,45 @@ class Tests {
             }
             ui.Close();
         }
+        Toolkit();
+    }
+    // Owner-drawn controls: values, keyboard, layout and the snapshot path.
+    static void Toolkit() {
+        Motion.Reduced=true;
+        var fader=new Fader{Minimum=-100,Maximum=100,Default=0};
+        int changes=0;
+        fader.ValueChanged+=(o,e)=>changes++;
+        fader.Value=250; Check(fader.Value==100 && changes==1);
+        fader.Value=100; Check(changes==1);
+        fader.Value=-7; Check(fader.Value==-7 && changes==2);
+        var seek=new Scrubber{Maximum=480};
+        seek.Value=900; Check(seek.Value==480);
+        seek.Maximum=100; Check(seek.Value==100);
+        Check(Theme.Clock(48000*61+24000)=="01:01.500" && Theme.Clock(-5)=="00:00.000");
+        var demo=Demo.Create();
+        Check(demo.Count==4 && demo.Frames==16*48000 && Render(demo,0).Length==44+demo.Frames*4);
+        using(var ui=new Studio()) {
+            ui.ResetMix(demo,null);
+            ui.Show(); Application.DoEvents();
+            var row=ui.Row(1);
+            Check(row.Track==demo[1] && row.Gain.Value==demo[1].Gain && row.Pan.Value==demo[1].Pan);
+            row.Gain.Value=150; row.Pan.Value=-40; row.SoloToggle.Checked=true;
+            Check(demo[1].Gain==150 && demo[1].Pan==-40 && demo[1].Solo);
+            foreach(Control c in row.Controls) Check(row.ClientRectangle.Contains(c.Bounds));
+            Check(ui.Seek.Maximum==demo.Frames && ui.SideOpen);
+            ui.ToggleSide(); Application.DoEvents();
+            Check(!ui.SideOpen);
+            ui.ToggleSide(); Application.DoEvents();
+            Check(ui.SideOpen && ui.Command("再生 / 停止")!=null && ui.Command("＋ WAV").Visible);
+            ui.Jump(24000);
+            Check(ui.Seek.Value==24000);
+            ui.ResetMix(new Mix(),null);
+            ui.Close();
+        }
+        string png=Path.Combine(Path.GetTempPath(),Guid.NewGuid()+".png");
+        Studio.Snapshot(png);
+        using(var image=Image.FromFile(png)) Check(image.Width==1320 && image.Height==800);
+        File.Delete(png);
+        Console.WriteLine("PASS UI toolkit, side panel and snapshot");
     }
 }
