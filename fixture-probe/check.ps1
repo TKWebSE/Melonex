@@ -39,7 +39,9 @@ try {
     }
     Assert-Failure '..\other.vst3' 2
     Assert-Failure bad 35
+    Assert-Failure identity 14
     Assert-Failure init 16
+    Assert-Failure cleanup 40
     Assert-Failure crash 31
     Assert-Failure status 31
     $locked = .\probe.exe lock

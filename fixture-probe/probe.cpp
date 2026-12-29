@@ -42,7 +42,7 @@ static int inspect(int argc, wchar_t** argv, PClassInfo& info, HRESULT& cleanup)
         return 0;
     }
     if (argc > 2 || (mode != L"list" && mode != L"hang" && mode != L"crash" && mode != L"bad" &&
-                     mode != L"status" && mode != L"init" && mode != L"lock"))
+                     mode != L"identity" && mode != L"cleanup" && mode != L"status" && mode != L"init" && mode != L"lock"))
         return 2;
     Handle directory(CreateFileW(folder.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE,
         nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
@@ -103,6 +103,8 @@ static int inspect(int argc, wchar_t** argv, PClassInfo& info, HRESULT& cleanup)
                                    &writer.value, sizeof writer.value, nullptr, nullptr)) return 7;
 
     PROCESS_INFORMATION pi{};
+    // Exercise cross-process comparison without replacing the test module.
+    if (mode == L"identity") attrs.nFileIndexLow ^= 1;
     auto cmd = L"worker.exe " + mode + L" " + std::to_wstring(reinterpret_cast<uintptr_t>(writer.value)) +
                L" " + fileIdentity(attrs);
     // Windows derives the container's private directories from the user profile.
@@ -165,6 +167,9 @@ int wmain(int argc, wchar_t** argv) {
     PClassInfo info{};
     HRESULT cleanup = S_OK;
     int status = inspect(argc, argv, info, cleanup);
+    // Inject a reporting failure only AFTER a real successful cleanup.
+    if (!status && SUCCEEDED(cleanup) && argc == 2 && std::wstring(argv[1]) == L"cleanup")
+        cleanup = E_FAIL;
     if (FAILED(cleanup)) {
         fprintf(stderr, "profile removal failed 0x%08lx (probe %d)\n", cleanup, status);
         return 40;

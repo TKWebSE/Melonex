@@ -36,6 +36,8 @@ GitHub Actions の **Isolated VST3 fixture** を参照してください。新�
 | 38 / 39 | ディレクトリの固定失敗 / 共有違反の試験失敗 |
 | 40 | プロファイル削除失敗 |
 
+identity 試験では子に渡すファイル番号だけを1ビット変えます。cleanup 試験では実際の削除に成功した後で報告用の HRESULT に失敗値を注入し、JSONが出ないことを確認します。実際のOSによる削除拒否、長期のハンドル数推移、競合攻撃全般は未検証です。
+
 ## 出典
 
 [公式SDK](https://github.com/steinbergmedia/vst3sdk/tree/3cdf9ca5d1f5b1b21e0a86832aa4abe55607bd96) と [使用するインターフェース](https://github.com/steinbergmedia/vst3_pluginterfaces/tree/4f547e8e102b47de4a8b8aaf343c73b700786372) は MIT です。[IPluginFactory 定義](https://github.com/steinbergmedia/vst3_pluginterfaces/blob/4f547e8e102b47de4a8b8aaf343c73b700786372/base/ipluginbase.h) を参照。著作権・許諾表示は [NOTICE.txt](NOTICE.txt) に収録しました。商標・ロゴには公式の別条件が適用されます。本体のライセンスは変更しません。
