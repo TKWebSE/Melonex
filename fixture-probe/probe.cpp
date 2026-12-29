@@ -100,7 +100,7 @@ static int inspect(int argc, wchar_t** argv, PClassInfo& info, HRESULT& cleanup)
                                    &writer.value, sizeof writer.value, nullptr, nullptr)) return 7;
 
     PROCESS_INFORMATION pi{};
-    auto cmd = L"worker.exe " + mode + L" " + std::to_wstring(reinterpret_cast<uintptr_t>(writer));
+    auto cmd = L"worker.exe " + mode + L" " + std::to_wstring(reinterpret_cast<uintptr_t>(writer.value));
     // Windows derives the container's private directories from the user profile.
     // Copy only OS directory variables, never the runner's tokens or search path.
     std::wstring env;
