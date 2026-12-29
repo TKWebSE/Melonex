@@ -140,6 +140,7 @@ class Tests {
         using(var ui=new Studio()) {
             ui.ResetMix(demo,null);
             ui.Show(); Application.DoEvents();
+            Ok(ui.Text.StartsWith("Sonaris "),"app name");
             var row=ui.Row(1);
             Ok(row.Track==demo[1] && row.Gain.Value==demo[1].Gain && row.Pan.Value==demo[1].Pan,"toolkit 8");
             row.Gain.Value=150; row.Pan.Value=-40; row.SoloToggle.Checked=true;
