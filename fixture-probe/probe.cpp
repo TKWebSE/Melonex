@@ -1,5 +1,5 @@
 #define NOMINMAX
-#include <windows.h>
+#include "scope.h"
 #include <userenv.h>
 #include <sddl.h>
 #include <cstdio>
@@ -12,9 +12,15 @@
 
 using namespace Steinberg;
 
-// One invocation owns one suspended child. Process exit closes the job and
-// all parent handles, including on failure. No arbitrary path or command.
-int wmain(int argc, wchar_t** argv) {
+// Keep a non-delete-sharing directory handle and a read-only module handle
+// through child exit. A trusted private build root is still required.
+static bool sharingDenied(const std::wstring& path, DWORD access) {
+    Handle attempt(CreateFileW(path.c_str(), access, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                               nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+    return attempt == INVALID_HANDLE_VALUE && GetLastError() == ERROR_SHARING_VIOLATION;
+}
+
+static int inspect(int argc, wchar_t** argv, PClassInfo& info, HRESULT& cleanup) {
     wchar_t exe[MAX_PATH];
     DWORD n = GetModuleFileNameW(nullptr, exe, MAX_PATH);
     if (!n || n >= MAX_PATH) return 3;
@@ -28,14 +34,29 @@ int wmain(int argc, wchar_t** argv) {
     if (argc == 2 && mode == L"sid") {
         PSID id = nullptr;
         LPWSTR text = nullptr;
+        Finally freeText([&] { if (text) LocalFree(text); });
+        Finally freeId([&] { if (id) FreeSid(id); });
         if (FAILED(DeriveAppContainerSidFromAppContainerName(profile.c_str(), &id)) ||
             !ConvertSidToStringSidW(id, &text)) return 6;
         wprintf(L"%ls\n", text);
         return 0;
     }
-    if (argc > 2 || (mode != L"list" && mode != L"hang" && mode != L"crash" && mode != L"bad"))
+    if (argc > 2 || (mode != L"list" && mode != L"hang" && mode != L"crash" && mode != L"bad" &&
+                     mode != L"status" && mode != L"init" && mode != L"lock"))
         return 2;
-    HANDLE job = CreateJobObjectW(nullptr, nullptr);
+    Handle directory(CreateFileW(folder.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE,
+        nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+    BY_HANDLE_FILE_INFORMATION attrs{};
+    if (!GetFileInformationByHandle(directory, &attrs) || (attrs.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT))
+        return 38;
+    const auto module = dir + L"Silent.vst3";
+    Handle pinned(CreateFileW(module.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                              FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+    if (!GetFileInformationByHandle(pinned, &attrs) || attrs.nNumberOfLinks != 1 ||
+        (attrs.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))) return 14;
+    if (mode == L"lock" && (!sharingDenied(module, GENERIC_WRITE) || !sharingDenied(module, DELETE)))
+        return 39;
+    Handle job(CreateJobObjectW(nullptr, nullptr));
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
     limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE |
         JOB_OBJECT_LIMIT_ACTIVE_PROCESS | JOB_OBJECT_LIMIT_PROCESS_MEMORY;
@@ -45,8 +66,8 @@ int wmain(int argc, wchar_t** argv) {
         return 4;
 
     SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE};
-    HANDLE reader, writer;
-    if (!CreatePipe(&reader, &writer, &sa, 4096) ||
+    Handle reader, writer;
+    if (!CreatePipe(&reader.value, &writer.value, &sa, 4096) ||
         !SetHandleInformation(reader, HANDLE_FLAG_INHERIT, 0)) return 5;
     SECURITY_CAPABILITIES caps{};
     HRESULT hr = CreateAppContainerProfile(profile.c_str(), L"Fixture", L"Ephemeral fixture",
@@ -55,21 +76,28 @@ int wmain(int argc, wchar_t** argv) {
         fprintf(stderr, "profile failed %08lx\n", hr);
         return 6;
     }
-    struct Cleanup {
-        const wchar_t* name;
-        ~Cleanup() { DeleteAppContainerProfile(name); }
-    } cleanup{profile.c_str()};
+    Finally releaseProfile([&] {
+        FreeSid(caps.AppContainerSid);
+        for (int attempt = 0; attempt < 3; ++attempt) {
+            cleanup = DeleteAppContainerProfile(profile.c_str());
+            if (SUCCEEDED(cleanup)) break;
+            if (attempt < 2) Sleep(100);
+        }
+    });
     if (GetFileAttributesW(worker.c_str()) == INVALID_FILE_ATTRIBUTES) return 36;
     STARTUPINFOEXW si{};
     si.StartupInfo.cb = sizeof si;
     SIZE_T bytes = 0;
     InitializeProcThreadAttributeList(nullptr, 2, 0, &bytes);
     si.lpAttributeList = static_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(HeapAlloc(GetProcessHeap(), 0, bytes));
-    if (!si.lpAttributeList || !InitializeProcThreadAttributeList(si.lpAttributeList, 2, 0, &bytes) ||
-        !UpdateProcThreadAttribute(si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES,
+    if (!si.lpAttributeList) return 7;
+    Finally freeList([&] { HeapFree(GetProcessHeap(), 0, si.lpAttributeList); });
+    if (!InitializeProcThreadAttributeList(si.lpAttributeList, 2, 0, &bytes)) return 7;
+    Finally deleteList([&] { DeleteProcThreadAttributeList(si.lpAttributeList); });
+    if (!UpdateProcThreadAttribute(si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES,
                                    &caps, sizeof caps, nullptr, nullptr) ||
         !UpdateProcThreadAttribute(si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
-                                   &writer, sizeof writer, nullptr, nullptr)) return 7;
+                                   &writer.value, sizeof writer.value, nullptr, nullptr)) return 7;
 
     PROCESS_INFORMATION pi{};
     auto cmd = L"worker.exe " + mode + L" " + std::to_wstring(reinterpret_cast<uintptr_t>(writer));
@@ -93,9 +121,11 @@ int wmain(int argc, wchar_t** argv) {
         fprintf(stderr, "AppContainer launch failed %lu\n", GetLastError());
         return 8;
     }
-    CloseHandle(writer);
+    Handle process(pi.hProcess), thread(pi.hThread);
+    writer.reset();
     if (!AssignProcessToJobObject(job, pi.hProcess) || ResumeThread(pi.hThread) == DWORD(-1)) {
-        TerminateProcess(pi.hProcess, 9);
+        if (!TerminateProcess(pi.hProcess, 9) || WaitForSingleObject(pi.hProcess, 2000) != WAIT_OBJECT_0)
+            return 32;
         return 9;
     }
     DWORD wait = WaitForSingleObject(pi.hProcess, 5000);
@@ -106,18 +136,36 @@ int wmain(int argc, wchar_t** argv) {
     DWORD code = 0;
     if (!GetExitCodeProcess(pi.hProcess, &code)) return 33;
     if (code) {
-        fprintf(stderr, "worker exit %08lx\n", code);
-        if (code == 14) return 14;
-        return code == 0xc0000602 || code == 0xc0000409 ? 31 : 34;
+        if ((code & 0xc0000000UL) == 0xc0000000UL || code == 0x80000003UL) {
+            fprintf(stderr, "worker exception status 0x%08lx\n", code);
+            return 31;
+        }
+        if (code == 16) {
+            fprintf(stderr, "InitDll rejected fixture\n");
+            return 16;
+        }
+        fprintf(stderr, "worker failure %lu\n", code);
+        return code == 14 ? 14 : 34;
     }
     DWORD available = 0, got = 0;
-    PClassInfo info{};
     const TUID expected = INLINE_UID(0x13C37451,0x33F94A54,0x9C3A7911,0x015789AC);
     if (!PeekNamedPipe(reader, nullptr, 0, nullptr, &available, nullptr) || available != sizeof info ||
         !ReadFile(reader, &info, sizeof info, &got, nullptr) || got != sizeof info ||
         memcmp(info.cid, expected, 16) || info.cardinality != 1 ||
         strncmp(info.name, "DTM Silent Fixture", sizeof info.name) ||
         strncmp(info.category, "Audio Module Class", sizeof info.category)) return 35;
+    return 0;
+}
+
+int wmain(int argc, wchar_t** argv) {
+    PClassInfo info{};
+    HRESULT cleanup = S_OK;
+    int status = inspect(argc, argv, info, cleanup);
+    if (FAILED(cleanup)) {
+        fprintf(stderr, "profile removal failed 0x%08lx (probe %d)\n", cleanup, status);
+        return 40;
+    }
+    if (status || (argc == 2 && std::wstring(argv[1]) == L"sid")) return status;
     printf("{\"classes\":[{\"name\":\"%s\",\"category\":\"%s\",\"cidBytes\":\"", info.name, info.category);
     for (unsigned char b : info.cid) printf("%02x", unsigned(b));
     puts("\"}],\"enabled\":false}");

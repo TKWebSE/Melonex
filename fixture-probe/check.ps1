@@ -39,7 +39,12 @@ try {
     }
     Assert-Failure '..\other.vst3' 2
     Assert-Failure bad 35
+    Assert-Failure init 16
     Assert-Failure crash 31
+    Assert-Failure status 31
+    $locked = .\probe.exe lock
+    if ($LASTEXITCODE -or !($locked | ConvertFrom-Json).classes) { throw 'Sharing guard failed' }
+    Write-Host 'PASS conflicting write and delete opens blocked'
     Assert-Failure hang 30
     $result = .\probe.exe
     if ($LASTEXITCODE) { throw "probe failed $LASTEXITCODE" }
