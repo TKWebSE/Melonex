@@ -1,5 +1,5 @@
 #define NOMINMAX
-#include <windows.h>
+#include "scope.h"
 #include "pluginterfaces/base/fplatform.h"
 #undef SMTG_EXPORT_SYMBOL
 #define SMTG_EXPORT_SYMBOL
@@ -31,12 +31,15 @@ static bool matches(HANDLE file) {
 
 int wmain(int argc, wchar_t** argv) {
     DWORD low = 0, len = 0;
-    HANDLE token;
-    if (argc != 3 || !OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token) ||
+    Handle token;
+    BOOL inJob = FALSE;
+    if (argc != 4 || !OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token.value) ||
         !GetTokenInformation(token, TokenIsAppContainer, &low, sizeof low, &len) || !low ||
-        !IsProcessInJob(GetCurrentProcess(), nullptr, reinterpret_cast<BOOL*>(&low)) || !low)
+        !IsProcessInJob(GetCurrentProcess(), nullptr, &inJob) || !inJob)
         return 10;
-    CloseHandle(token);
+    token.reset();
+    const std::wstring mode(argv[1]);
+    Handle pipe(reinterpret_cast<HANDLE>(_wcstoui64(argv[2], nullptr, 10)));
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
     if (!SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32)) return 11;
     wchar_t exe[MAX_PATH];
@@ -47,27 +50,45 @@ int wmain(int argc, wchar_t** argv) {
     path += L"Silent.vst3";
     DWORD attr = GetFileAttributesW(path.c_str());
     if (attr == INVALID_FILE_ATTRIBUTES || (attr & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY))) return 13;
-    HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
-                              FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
-    if (file == INVALID_HANDLE_VALUE || !matches(file)) return 14;
+    Handle file(CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                              FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+    BY_HANDLE_FILE_INFORMATION details{};
+    if (file == INVALID_HANDLE_VALUE || !GetFileInformationByHandle(file, &details) ||
+        (details.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)) ||
+        details.nNumberOfLinks != 1 || !matches(file)) return 14;
+    // Parent resolves the final path. Compare volume and file index on our own handle
+    // without granting this lowbox access to enumerate ancestor directories.
+    if (fileIdentity(details) != argv[3]) return 14;
     HMODULE dll = LoadLibraryExW(path.c_str(), nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (!dll) return 15;
+    Finally unload([&] { if (dll) FreeLibrary(dll); });
     auto init = reinterpret_cast<bool(*)()>(GetProcAddress(dll, "InitDll"));
     auto finish = reinterpret_cast<bool(*)()>(GetProcAddress(dll, "ExitDll"));
     auto factory = reinterpret_cast<GetFactoryProc>(GetProcAddress(dll, "GetPluginFactory"));
-    if (!init || !finish || !factory || !init()) return 16;
+    if (!init || !finish || !factory) return 21;
+    if (mode == L"init") {
+        auto reject = reinterpret_cast<void(*)()>(GetProcAddress(dll, "RejectFixtureInit"));
+        if (!reject) return 21;
+        reject();
+    }
+    if (!init()) return 16;
+    Finally exitModule([&] { if (finish) finish(); });
     auto f = factory();
-    if (!f || f->countClasses() != 1) return 17;
+    if (!f) return 17;
+    Finally release([&] { if (f) f->release(); });
+    if (f->countClasses() != 1) return 17;
     PClassInfo info{};
     if (f->getClassInfo(0, &info) != kResultOk) return 18;
-    std::wstring mode(argv[1]);
+    if (mode == L"status") ExitProcess(0xc0000005); // synthetic exception status
     if (mode == L"hang") Sleep(INFINITE);
     if (mode == L"crash") RaiseFailFastException(nullptr, nullptr, 0);
     if (mode == L"bad") memset(info.name, 'X', sizeof info.name);
     f->release();
-    if (!finish() || !FreeLibrary(dll)) return 19;
-    CloseHandle(file);
-    HANDLE pipe = reinterpret_cast<HANDLE>(_wcstoui64(argv[2], nullptr, 10));
+    f = nullptr;
+    bool finished = finish();
+    finish = nullptr;
+    if (!finished || !FreeLibrary(dll)) return 19;
+    dll = nullptr;
     DWORD written = 0;
     return WriteFile(pipe, &info, sizeof info, &written, nullptr) && written == sizeof info ? 0 : 20;
 }

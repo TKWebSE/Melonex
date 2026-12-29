@@ -37,7 +37,10 @@ public:
     }
 };
 
-extern "C" __declspec(dllexport) bool InitDll() { return true; }
+// Only the pinned test module exposes this fault injection hook.
+static bool rejectInit = false;
+extern "C" __declspec(dllexport) void RejectFixtureInit() { rejectInit = true; }
+extern "C" __declspec(dllexport) bool InitDll() { return !rejectInit; }
 extern "C" __declspec(dllexport) bool ExitDll() { return true; }
 extern "C" __declspec(dllexport) IPluginFactory* PLUGIN_API GetPluginFactory() {
     static SilentFactory factory;

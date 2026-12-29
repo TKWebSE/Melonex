@@ -5,7 +5,11 @@
 
 ## VST3対応準備（候補カタログ）
 
-[手動プラグイン候補リストのREADME](plugin-catalog/README.md) を参照。Windowsの独立CLIで明示指定した候補の一覧・選択を行います。実プラグインのロード、音源・エフェクト処理、隔離ワーカー、DAW画面との統合は未実装です。
+[手動プラグイン候補リストのREADME](plugin-catalog/README.md) を参照。Windowsの独立CLIで明示指定した候補の一覧・選択を行います。
+
+[固定VST3試験モジュールの隔離ロード実証](fixture-probe/README.md)（PR #18）を追加済みです。Windows CIで自作の音声処理機能を持たないテストモジュールを追加capabilityなしのAppContainer内でロードし、ファクトリのクラス情報1件を確認しました。不正応答・異常終了・タイムアウト・改変の拒否も試験済みです。一般VST3のロード・互換性、音源・エフェクト処理、DAW画面への統合、物理Windows実機は未実装・未検証です。
+
+実証を再実行するには GitHub Actions の **Isolated VST3 fixture** を使用します。Windows x64 の使い捨て開発環境では、上記手順で公式ヘッダーを固定版に揃え、リポジトリ直下から PowerShell 7 で `./fixture-probe/check.ps1 -SdkRoot "$PWD/_sdk"` を実行します。対象はビルド時に固定した自作の無音モジュール1件だけです。候補カタログで選んだファイルは読み込みません。
 
 ## 1. 目的と原則
 
