@@ -119,5 +119,49 @@ class Tests {
             }
             ui.Close();
         }
+        Toolkit();
+    }
+    // Owner-drawn controls: values, keyboard, layout and the snapshot path.
+    static void Ok(bool ok,string what) { if(!ok) throw new Exception("assertion failed: "+what); }
+    static void Toolkit() {
+        Motion.Reduced=true;
+        var fader=new Fader{Minimum=-100,Maximum=100,Default=0};
+        int changes=0;
+        fader.ValueChanged+=(o,e)=>changes++;
+        fader.Value=250; Ok(fader.Value==100 && changes==1,"toolkit 1");
+        fader.Value=100; Ok(changes==1,"toolkit 2");
+        fader.Value=-7; Ok(fader.Value==-7 && changes==2,"toolkit 3");
+        var seek=new Scrubber{Maximum=480};
+        seek.Value=900; Ok(seek.Value==480,"toolkit 4");
+        seek.Maximum=100; Ok(seek.Value==100,"toolkit 5");
+        Ok(Theme.Clock(48000*61+24000)=="01:01.500" && Theme.Clock(-5)=="00:00.000","toolkit 6");
+        var demo=Demo.Create();
+        Ok(demo.Count==4 && demo.Frames==16*48000 && Render(demo,0).Length==44+demo.Frames*4,"toolkit 7");
+        using(var ui=new Studio()) {
+            ui.ResetMix(demo,null);
+            ui.Show(); Application.DoEvents();
+            var row=ui.Row(1);
+            Ok(row.Track==demo[1] && row.Gain.Value==demo[1].Gain && row.Pan.Value==demo[1].Pan,"toolkit 8");
+            row.Gain.Value=150; row.Pan.Value=-40; row.SoloToggle.Checked=true;
+            Ok(demo[1].Gain==150 && demo[1].Pan==-40 && demo[1].Solo,"toolkit 9");
+            foreach(Control c in row.Controls) Ok(row.ClientRectangle.Contains(c.Bounds),"toolkit 10");
+            Ok(ui.Seek.Maximum==demo.Frames && ui.SideOpen,"toolkit 11");
+            ui.ToggleSide(); Application.DoEvents();
+            Ok(!ui.SideOpen,"toolkit 12");
+            ui.ToggleSide(); Application.DoEvents();
+            Ok(ui.SideOpen && ui.Command("再生 / 停止")!=null && ui.Command("＋ WAV").Visible,"toolkit 13");
+            ui.Jump(24000);
+            Ok(ui.Seek.Value==24000,"toolkit 14");
+            ui.ResetMix(new Mix(),null);
+            ui.Close();
+        }
+        string png=Path.Combine(Path.GetTempPath(),Guid.NewGuid()+".png");
+        Studio.Snapshot(png);
+        using(var image=Image.FromFile(png)) {
+            Console.WriteLine("snapshot "+image.Width+"x"+image.Height);
+            Ok(image.Width>=1000 && image.Height>=600,"toolkit 15");
+        }
+        File.Delete(png);
+        Console.WriteLine("PASS UI toolkit, side panel and snapshot");
     }
 }

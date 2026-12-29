@@ -164,7 +164,7 @@ static class Checks {
         using var ui=new Studio(player);
         ui.ResetMix(new Mix{Tone()},null);
         ui.Show();
-        var slider=ui.Controls.OfType<TrackBar>().Single();
+        var slider=ui.Seek;
         ui.Jump(47990); ui.Toggle();
         var block=new float[512];
         mock.Source.Read(block);
@@ -228,13 +228,13 @@ static class Checks {
         string path=Path.Combine(Path.GetTempPath(),Guid.NewGuid()+".dtm2");
         ui.ResetMix(mix,path);
         ui.Show(); Application.DoEvents();
-        var row=ui.Controls.OfType<FlowLayoutPanel>().Single(p=>p.AutoScroll).Controls[0];
-        var gain=row.Controls.OfType<NumericUpDown>().First();
-        var mute=row.Controls.OfType<CheckBox>().First();
+        var row=ui.Row(0);
+        var gain=row.Gain;
+        var mute=row.MuteToggle;
         gain.Value=60; mute.Checked=true;
         Require(mix[0].Gain==60 && mix[0].Mute,"controls");
         ui.Jump(1000);
-        var slider=ui.Controls.OfType<TrackBar>().Single();
+        var slider=ui.Seek;
         Require(slider.Value==1000,"slider");
         slider.Focus();
         var msg=new Message();

@@ -23,3 +23,14 @@ jobs:
       - name: Build and exercise plugin catalog CLI with empty fixtures
         shell: pwsh
         run: .\plugin-catalog\test.ps1 -SdkRoot "$PWD\out\sdk"
+      - name: Render the studio window with fictional demo material
+        shell: pwsh
+        run: |
+          $env:DOTNET_ROOT = "$PWD\out\sdk"
+          $png = "$PWD\out\sonaris-ui.png"
+          $p = Start-Process .\realtime\bin\Release\net10.0-windows\DTM15.exe -ArgumentList '--snapshot',"`"$png`"" -PassThru
+          if (!$p.WaitForExit(30000) -or $p.ExitCode -ne 0 -or !(Test-Path $png)) { throw 'Snapshot failed' }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: sonaris-ui
+          path: out/sonaris-ui.png

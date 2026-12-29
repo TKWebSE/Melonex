@@ -15,7 +15,7 @@ sealed partial class Studio {
     }
     Button undo,redo,split,trim,move;
     FlowLayoutPanel actions;
-    internal bool ClipKeys => ActiveControl is not (ComboBox or NumericUpDown or TextBoxBase);
+    internal bool ClipKeys => ActiveControl is not (ComboBox or NumericUpDown or TextBoxBase or Fader);
     void UpdateActions() {
         bool ready=!player.Pending && clips.SelectedItem!=null;
         split.Enabled=trim.Enabled=move.Enabled=ready;
@@ -26,16 +26,45 @@ sealed partial class Studio {
     }
     void SetupEditor(FlowLayoutPanel bar) {
         actions=bar;
-        SetupMidi();
-        var tools=new FlowLayoutPanel{Dock=DockStyle.Top,Height=48};
-        Controls.Add(tools);
-        tools.SendToBack();
+        var card=new Card("クリップ編集");
+        var tools=card.Body;
+        Styled.Combo(clips);
+        clips.Width=CardWidth-28;
+        clips.SelectedIndexChanged+=(_,_)=>{
+            string id=(clips.SelectedItem as Choice)?.Item.Id;
+            foreach(Control c in lanes.Controls)
+                if(c is TrackRow row && row.SelectedClip!=id) { row.SelectedClip=id; row.Invalidate(); }
+        };
         tools.Controls.Add(clips);
+        tools.Controls.Add(new Caption("再生位置（白い線）を基準に編集します。",CardWidth-28));
         split=ButtonFor(tools,"位置で分割",()=>Edit("split"));
         trim=ButtonFor(tools,"左をトリム",()=>Edit("trim"));
         move=ButtonFor(tools,"位置に移動",()=>Edit("move"));
         undo=ButtonFor(tools,"元に戻す",()=>Edit("undo"));
         redo=ButtonFor(tools,"やり直す",()=>Edit("redo"));
+        AddCard(card);
+        SetupMidi();
+    }
+    partial void DecorateRow(TrackRow row) {
+        var regions=(mix.Plan ?? model.Compile()).Regions.Where(r=>r.Track==row.Index).ToArray();
+        row.ClipStarts=regions.Select(r=>r.Clip.Start).ToArray();
+        row.ClipEnds=regions.Select(r=>r.Clip.End).ToArray();
+        row.ClipIds=regions.Select(r=>r.Clip.Id).ToArray();
+        row.SelectedClip=(clips.SelectedItem as Choice)?.Item.Id;
+    }
+    // Clicking inside a clip on a lane also picks it for the clip tools.
+    partial void LaneClicked(TrackRow row,int target) {
+        for(int i=0;i<row.ClipIds.Length;i++) {
+            if(target<row.ClipStarts[i] || target>=row.ClipEnds[i]) continue;
+            foreach(Choice item in clips.Items)
+                if(item.Item.Id==row.ClipIds[i]) { clips.SelectedItem=item; return; }
+        }
+    }
+    partial void Snap() {
+        if(clips.Items.Count==0) return;
+        clips.SelectedIndex=0;
+        Jump(3*48000);
+        Edit("split");
     }
     void RequirePlain() {
         if(Arranged) throw new InvalidOperationException("配置のあるプロジェクトでは素材を追加・削除できません。");

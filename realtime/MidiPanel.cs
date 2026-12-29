@@ -5,23 +5,24 @@ using System.Drawing;
 using Dtm.MidiDomain;
 
 sealed partial class Studio {
-    readonly ComboBox score=new(){Width=460,DropDownStyle=ComboBoxStyle.DropDownList};
+    readonly ComboBox score=new(){Width=CardWidth-28,DropDownStyle=ComboBoxStyle.DropDownList};
     internal Func<string> PickMidiPath;
 
     void SetupMidi() {
-        var strip=new FlowLayoutPanel{Dock=DockStyle.Top,Height=46};
-        Controls.Add(strip);
-        strip.SendToBack();
+        var card=new Card("MIDI");
+        var strip=card.Body;
+        Styled.Combo(score);
         ButtonFor(strip,"MIDI 読込",ImportMidi);
         ButtonFor(strip,"MIDI 削除",()=>{
             if(model.Notes.Count==0) return;
             Stop();
-            if(MessageBox.Show(this,"MIDI ノートをすべて削除しますか？ 元に戻せません。","DTM",
+            if(MessageBox.Show(this,"MIDI ノートをすべて削除しますか？ 元に戻せません。",Theme.AppName,
                 MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)==DialogResult.Yes)
                 SetMidi(model.Tempo,Array.Empty<Note>(),model.Meter,model.SkippedMetaEvents);
         });
         strip.Controls.Add(score);
-        strip.Controls.Add(new Label{Text="正弦波  /  最大64音",Width=160,Height=36,TextAlign=ContentAlignment.MiddleCenter});
+        strip.Controls.Add(new Caption("内蔵の正弦波で発音  ·  同時に最大64音",CardWidth-28));
+        AddCard(card);
     }
 
     void ImportMidi() {
@@ -42,7 +43,7 @@ sealed partial class Studio {
         var notes=smf.GetNotes();
         if(notes.Length==0) throw new InvalidDataException("ノートがありません。");
         if(model.Notes.Count!=0 && MessageBox.Show(this,"現在のMIDIノートとテンポを置換しますか？ 元に戻せません。",
-            "DTM",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes) return;
+            Theme.AppName,MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes) return;
         SetMidi(smf.Tempo,notes,smf.Meter,smf.SkippedMetaEvents);
     }
 

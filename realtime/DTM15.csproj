@@ -10,7 +10,7 @@
     <StartupObject>Studio</StartupObject>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../Engine.cs;../Studio.cs;../Project.cs" />
+    <Compile Include="../Engine.cs;../Studio.cs;../Project.cs;../Ui.cs" />
     <Compile Include="../clip-domain/Timeline.cs;../midi-domain/MidiDomain.cs;../midi-domain/SmfReader.cs" />
     <Compile Include="../synth-domain/BasicSynth.cs" />
     <PackageReference Include="NAudio.Wasapi" Version="[3.4.0]" />
