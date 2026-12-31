@@ -31,7 +31,7 @@ jobs:
           $exe = (Resolve-Path .\realtime\bin\Release\net10.0-windows\DTM15.exe).Path
           if ([Diagnostics.FileVersionInfo]::GetVersionInfo($exe).ProductName -ne 'Melonex') { throw 'Product name' }
           foreach ($launcher in 'Melonex.cmd','Sonaris.cmd') {
-            $cmd = Start-Process -FilePath $env:ComSpec -ArgumentList '/d','/c',$launcher -PassThru
+            $cmd = Start-Process -FilePath $env:ComSpec -ArgumentList '/d','/c',$launcher -PassThru -NoNewWindow
             $until = [DateTime]::UtcNow.AddSeconds(20)
             do {
               Start-Sleep -Milliseconds 250
@@ -39,9 +39,13 @@ jobs:
                 Where-Object { $_.Path -eq $exe -and $_.MainWindowTitle -like 'Melonex*' } |
                 Select-Object -First 1
             } until ($app -or $cmd.HasExited -or [DateTime]::UtcNow -ge $until)
-            if (!$app -or !$app.CloseMainWindow() -or !$app.WaitForExit(10000) -or
-                $app.ExitCode -ne 0 -or !$cmd.WaitForExit(10000) -or $cmd.ExitCode -ne 0) {
-              throw "Launcher failed: $launcher"
+            if (!$app) { throw "$launcher did not open Melonex (cmd exit $($cmd.ExitCode))" }
+            # Keep the OS process handle alive so exit code remains available after CloseMainWindow.
+            $null = $app.Handle
+            if (!$app.CloseMainWindow() -or !$app.WaitForExit(10000)) { throw "$launcher close failed" }
+            if (!$cmd.WaitForExit(10000)) { throw "$launcher did not exit" }
+            if ($app.ExitCode -ne 0 -or $cmd.ExitCode -ne 0) {
+              throw "$launcher app exit $($app.ExitCode), cmd exit $($cmd.ExitCode)"
             }
             Write-Host "PASS $launcher opened and closed Melonex"
           }
