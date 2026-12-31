@@ -6,12 +6,17 @@ using System.Drawing.Drawing2D;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
-// Sonaris UI toolkit: owner-drawn dark glass controls on plain WinForms.
+#if !M15
+[assembly: System.Reflection.AssemblyTitle("Melonex")]
+[assembly: System.Reflection.AssemblyProduct("Melonex")]
+#endif
+
+// Melonex UI toolkit: owner-drawn dark glass controls on plain WinForms.
 // Kept to C# 5 because the .NET Framework build (build.ps1) compiles this file too.
 // Design rules and tokens live in DESIGN.md. No web runtime and nothing here touches the audio thread.
 
 static class Theme {
-    internal const string AppName="Sonaris";
+    internal const string AppName="Melonex";
     public static readonly Color Base=Color.FromArgb(11,14,20);
     public static readonly Color BaseTop=Color.FromArgb(19,24,34);
     public static readonly Color Card=Color.FromArgb(20,25,34);

@@ -9,11 +9,13 @@
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <StartupObject>Studio</StartupObject>
     <!-- App name shown by Windows. The executable keeps the DTM15.exe name so existing launchers and shortcuts work. -->
-    <Product>Sonaris</Product>
-    <AssemblyTitle>Sonaris</AssemblyTitle>
-    <Description>Sonaris — local DAW</Description>
+    <ApplicationIcon>../assets/Melonex.ico</ApplicationIcon>
+    <Product>Melonex</Product>
+    <AssemblyTitle>Melonex</AssemblyTitle>
+    <Description>Melonex — local DAW</Description>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="../assets/Melonex.ico" LogicalName="Melonex.ico" />
     <Compile Include="../Engine.cs;../Studio.cs;../Project.cs;../Ui.cs" />
     <Compile Include="../clip-domain/Timeline.cs;../midi-domain/MidiDomain.cs;../midi-domain/SmfReader.cs" />
     <Compile Include="../synth-domain/BasicSynth.cs" />
