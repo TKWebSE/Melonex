@@ -10,7 +10,9 @@ jobs:
         with:
           persist-credentials: false
       - shell: powershell
-        run: .\build.ps1
+        run: |
+          .\build.ps1
+          if ((Get-Item .\out\DTM.exe).VersionInfo.ProductName -ne 'Melonex') { throw 'Legacy product name' }
   realtime:
     runs-on: windows-2022
     timeout-minutes: 12
@@ -23,14 +25,39 @@ jobs:
       - name: Build and exercise plugin catalog CLI with empty fixtures
         shell: pwsh
         run: .\plugin-catalog\test.ps1 -SdkRoot "$PWD\out\sdk"
+      - name: Check Melonex and legacy DAW launchers on the clean runner
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path .\realtime\bin\Release\net10.0-windows\DTM15.exe).Path
+          if ([Diagnostics.FileVersionInfo]::GetVersionInfo($exe).ProductName -ne 'Melonex') { throw 'Product name' }
+          foreach ($launcher in 'Melonex.cmd','Sonaris.cmd') {
+            $cmd = Start-Process -FilePath $env:ComSpec -ArgumentList '/d','/c',$launcher -PassThru -NoNewWindow
+            # Windows PowerShell can return before the GUI process creates its window.
+            $until = [DateTime]::UtcNow.AddSeconds(20)
+            do {
+              Start-Sleep -Milliseconds 250
+              $app = Get-Process DTM15 -ErrorAction SilentlyContinue |
+                Where-Object { $_.Path -eq $exe -and $_.MainWindowTitle -like 'Melonex*' } |
+                Select-Object -First 1
+            } until ($app -or [DateTime]::UtcNow -ge $until)
+            if (!$app) { throw "$launcher did not open Melonex (cmd exit $($cmd.ExitCode))" }
+            # Keep the OS process handle alive so exit code remains available after CloseMainWindow.
+            $null = $app.Handle
+            if (!$app.CloseMainWindow() -or !$app.WaitForExit(10000)) { throw "$launcher close failed" }
+            if (!$cmd.WaitForExit(10000)) { throw "$launcher did not exit" }
+            if ($app.ExitCode -ne 0 -or $cmd.ExitCode -ne 0) {
+              throw "$launcher app exit $($app.ExitCode), cmd exit $($cmd.ExitCode)"
+            }
+            Write-Host "PASS $launcher opened and closed Melonex"
+          }
       - name: Render the studio window with fictional demo material
         shell: pwsh
         run: |
           $env:DOTNET_ROOT = "$PWD\out\sdk"
-          $png = "$PWD\out\sonaris-ui.png"
+          $png = "$PWD\out\melonex-ui.png"
           $p = Start-Process .\realtime\bin\Release\net10.0-windows\DTM15.exe -ArgumentList '--snapshot',"`"$png`"" -PassThru
           if (!$p.WaitForExit(30000) -or $p.ExitCode -ne 0 -or !(Test-Path $png)) { throw 'Snapshot failed' }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: sonaris-ui
-          path: out/sonaris-ui.png
+          name: melonex-ui
+          path: out/melonex-ui.png

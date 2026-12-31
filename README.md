@@ -1,15 +1,19 @@
-# Sonaris（ソナリス）— 自作DAW
+# Melonex（メロネックス）— 自作DAW
 
-> 2026-12-29 に名称を DTM から **Sonaris** に変更しました（ラテン語の Sonus＝音 を連想する造語）。画面・ウィンドウタイトル・ダイアログの表示名が Sonaris です。
-> 互換性のため、次は変更していません：プロジェクト形式 DTM1／DTM2 と拡張子 .dtm／.dtm2、実行ファイル名（統合版 `realtime\bin\Release\net10.0-windows\DTM15.exe`、従来版 `out\DTM.exe`）、起動スクリプト `realtime/start.ps1`、ビルド手順、CI。既存のショートカットや起動手順はそのまま使えます。
-> 新しい起動口として、リポジトリ直下の `Sonaris.cmd`（中身は `realtime/start.ps1` の呼び出し）も使えます。
+![Melonex のエメラルド色のM音符リボン](assets/Melonex.png)
+
+Melonex は Melody（旋律）と Nexus（接続点）を組み合わせた名称です。統合版のビルド後、リポジトリ直下の `Melonex.cmd` で起動します。
+
+旧DAWの `Sonaris.cmd` と `realtime/start.ps1` も同じ統合版を起動します。別アプリの音楽プレイヤーとは異なります。実行ファイル名（統合版 `realtime\bin\Release\net10.0-windows\DTM15.exe`、従来版 `out\DTM.exe`）、DTM1／DTM2形式、拡張子 .dtm／.dtm2、保存場所は従来どおりです。ショートカットの変更やデータ移行は不要です。
+
+アプリアイコンは2026年12月30日採用のオリジナル図案「エメラルドM音符リボン」です。採用原画から縮小したPNGと[Windows用ICO](assets/Melonex.ico)を収録しています。新たな利用許諾は設定していません。
 
 > 作曲・録音・演奏・編集・ミックスを、無料のローカル環境で完結させるデスクトップアプリ。  
 > 要件定義と実装の進捗を併記しています。機能要件は開発目標であり、実装・検証済みの範囲は各実装説明を参照してください。
 
 ## 画面
 
-![Sonaris のメイン画面。上にファイル操作・再生ボタン・時刻表示、中央に4本のトラックの音量とパンのフェーダーと波形、右にクリップ編集・MIDI・プロジェクト情報のサイドパネル](docs/screenshots/sonaris-main.png)
+![Melonex のメイン画面。上にファイル操作・再生ボタン・時刻表示、中央に4本のトラックの音量とパンのフェーダーと波形、右にクリップ編集・MIDI・プロジェクト情報のサイドパネル](docs/screenshots/melonex-main.png)
 
 *GitHub Actions の Windows Server 2022（仮想ディスプレイ）で、統合版の実際のアプリを `DTM15.exe --snapshot` で描画した画像です。素材はアプリ内で合成した架空のデモ（Beat_Groove などの名前も架空）で、ユーザーの音源・個人情報・外部プラグインは含みません。デモでは1本目のトラックを3秒の位置で分割してあります。物理PCでの見え方（DPI・フォント）と音は未確認です。*
 

@@ -37,6 +37,12 @@ sealed partial class Studio : Form {
 #else
     internal Studio() {
 #endif
+        using(var stream=typeof(Studio).Assembly.GetManifestResourceStream("Melonex.ico"))
+        using(var source=new Icon(stream,32,32)) {
+            var logo=(Icon)source.Clone();
+            Icon=logo;
+            Disposed+=(o,e)=>logo.Dispose();
+        }
         Text=Theme.AppName+"   /   48 kHz   •   PCM 16";
         Font=Theme.Ui;
         BackColor=Theme.Base; ForeColor=Theme.Text;
@@ -158,11 +164,8 @@ sealed partial class Studio : Form {
         var g=e.Graphics;
         using(var pen=new Pen(Theme.Stroke)) g.DrawLine(pen,0,header.Height-1,header.Width,header.Height-1);
         g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-        using(var brush=new SolidBrush(Theme.Accent)) {
-            int[] bars={8,16,24,12,18};
-            for(int i=0;i<bars.Length;i++) g.FillRectangle(brush,18+i*5,header.Height/2-bars[i]/2,3,bars[i]);
-        }
-        Theme.Label(g,Theme.AppName,Theme.Bold,new Rectangle(48,0,66,header.Height),Theme.Text,TextFormatFlags.VerticalCenter|TextFormatFlags.Left);
+        g.DrawIcon(Icon,new Rectangle(10,(header.Height-32)/2,32,32));
+        Theme.Label(g,Theme.AppName,Theme.Bold,new Rectangle(46,0,70,header.Height),Theme.Text,TextFormatFlags.VerticalCenter|TextFormatFlags.Left);
     }
     void PaintEmpty(object sender,PaintEventArgs e) {
         if(lanes.Controls.Count>0) return;
