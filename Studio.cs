@@ -52,6 +52,9 @@ sealed partial class Studio : Form {
         var center=new Panel{Dock=DockStyle.Fill,BackColor=Theme.Base};
         center.Controls.Add(lanes);
         center.Controls.Add(seek);
+#if M15
+        SetupMidiWorkspace(center);
+#endif
         side.Controls.Add(cards);
         side.Resize+=(o,e)=>LayoutSide();
         Controls.AddRange(new Control[]{center,side,status,header});
@@ -172,8 +175,17 @@ sealed partial class Studio : Form {
         var r=new Rectangle(lanes.ClientSize.Width/2-220,lanes.ClientSize.Height/2-70,440,140);
         Theme.Glass(e.Graphics,r,Theme.Card,10);
         GlassButton.Draw(e.Graphics,Glyph.Plus,new Rectangle(r.X+r.Width/2-9,r.Y+22,18,18),Theme.Accent);
-        Theme.Label(e.Graphics,"トラックがありません",Theme.Bold,new Rectangle(r.X,r.Y+50,r.Width,24),Theme.Text,TextFormatFlags.HorizontalCenter);
+        #if M15
+        Theme.Label(e.Graphics,"オーディオトラックがありません",Theme.Bold,
+#else
+        Theme.Label(e.Graphics,"トラックがありません",Theme.Bold,
+#endif
+            new Rectangle(r.X,r.Y+50,r.Width,24),Theme.Text,TextFormatFlags.HorizontalCenter);
+        #if M15
+        Theme.Label(e.Graphics,"上の「ピアノロール」でMIDIを入力、または「＋ WAV」で音声を追加してください。",Theme.Small,
+#else
         Theme.Label(e.Graphics,"「＋ WAV」で 48 kHz・16 bit PCM の WAV を追加するか、プロジェクトを開きます。",Theme.Small,
+#endif
             new Rectangle(r.X+16,r.Y+80,r.Width-32,40),Theme.TextDim,TextFormatFlags.HorizontalCenter|TextFormatFlags.WordBreak);
     }
     void FitRows() {
@@ -505,6 +517,9 @@ sealed partial class Studio : Form {
             row.Selected=index==pick;
             lanes.Controls.Add(row);
         }
+#if M15
+        lanes.Controls.Add(CreateMidiLane());
+#endif
         lanes.ResumeLayout();
         FitRows();
         FitCards();
