@@ -7,6 +7,15 @@ using Dtm.MidiDomain;
 sealed partial class Studio {
     readonly ComboBox score=new(){Width=CardWidth-28,DropDownStyle=ComboBoxStyle.DropDownList};
     internal Func<string> PickMidiPath;
+    readonly Label midiWorkspaceStatus=new(){AutoSize=true,ForeColor=Theme.TextDim,Margin=new Padding(10,12,0,0)};
+    void SetupMidiWorkspace(Panel center) {
+        var strip=new FlowLayoutPanel{Dock=DockStyle.Top,Height=48,WrapContents=false,BackColor=Theme.BaseTop,Padding=new Padding(8,5,0,0)};
+        var edit=Tool(strip,"＋ MIDI / ピアノロール",OpenPianoRoll);edit.Primary=true;
+        strip.Controls.Add(midiWorkspaceStatus);center.Controls.Add(strip);
+    }
+    internal PianoRollForm CreatePianoRoll() => new(model.Tempo,model.Meter,model.Notes.ToArray(),notes=>SetMidi(model.Tempo,notes,model.Meter,model.SkippedMetaEvents));
+    void OpenPianoRoll() { Stop();using var editor=CreatePianoRoll();editor.ShowDialog(this); }
+    Control CreateMidiLane() {var lane=new MidiSummaryLane(model.Notes.ToArray(),model.Tempo,mix.Frames);lane.Click+=(o,e)=>Safe(OpenPianoRoll);return lane;}
 
     void SetupMidi() {
         var card=new Card("MIDI");
@@ -68,6 +77,7 @@ sealed partial class Studio {
     }
 
     void RefreshMidi() {
+        midiWorkspaceStatus.Text=$"MIDI 1 · 内蔵音源 · {model.Notes.Count} 音  /  {model.Meter.Numerator}/{model.Meter.Denominator}  ·  オーディオ {mix.Count} トラック";
         var points=model.Tempo.GetPoints();
         score.BeginUpdate();
         try {

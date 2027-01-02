@@ -133,6 +133,20 @@ static class MidiPlaybackChecks {
                 Check(ui.Everything(ui).OfType<ComboBox>()
                     .Any(c=>c.Text.Contains("6/8") && c.Text.Contains("メタ 1 件除外")),"meter display");
             }
+            Check(ui.Command("＋ MIDI / ピアノロール")?.Visible==true,"piano roll discoverable on empty project");
+            Check(ui.Everything(ui).OfType<MidiSummaryLane>().Count()==1,"MIDI lane visible at startup");
+            using(var draft=ui.CreatePianoRoll()) { draft.ToggleCell(12,0); }
+            Check(ui.mix.Frames==0,"cancel leaves project untouched");
+            using(var draft=ui.CreatePianoRoll()) { draft.ToggleCell(12,0);draft.ApplyDraft(); }
+            Check(ui.mix.Plan.Events.Length==1&&ui.mix.Plan.Events[0].Note.Pitch==59&&ui.mix.Plan.Events[0].Note.Length==240,"piano roll applied note");
+            Check(Export(ui.mix).Skip(44).Any(x=>x!=0),"edited note renders");
+            string piano=Path.Combine(dir.FullName,"piano.dtm2");
+            ui.PickProjectPath=()=>piano;Press("保存");
+            ui.ResetMix(new Mix(),null);ui.OpenFile(piano);
+            Check(ui.mix.Plan.Events.Length==1&&ui.mix.Plan.Events[0].Note.Pitch==59,"piano roll DTM2 reload");
+            using(var draft=ui.CreatePianoRoll()){draft.ToggleCell(12,0);draft.ApplyDraft();}
+            Check(ui.mix.Frames==0,"piano roll remove");
+            ui.ResetMix(new Mix(),null);File.Delete(piano);ui.PickProjectPath=()=>path;
             Press("MIDI 読込");
             MeterDisplay();
             Check(ui.mix.Count==0 && ui.mix.Frames==30480,"UI MIDI-only");
