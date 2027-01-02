@@ -243,13 +243,14 @@ sealed partial class Studio : Form {
     internal void OpenFile(string path) {
         if(!string.Equals(Path.GetExtension(path),".dtm2",StringComparison.OrdinalIgnoreCase)) {
             ResetMix(Project.Load(path),null);
+            model.NeedsNewFile=true;
             dirty=true;
             UpdateTime();
             return;
         }
         var loaded=Dtm2.Load(path);
         Stop();
-        mix=loaded.Mix; model=loaded.Model; file=path;
+        mix=loaded.Mix; model=loaded.Model; file=model.NeedsNewFile ? null : path;
         frame=0; dirty=false; fault=null;
         RefreshTracks();
     }
@@ -310,6 +311,9 @@ sealed partial class Studio : Form {
             }
         }
         bool replace=!export && File.Exists(path);
+#if M15
+        if(replace && model.NeedsNewFile) throw new IOException("旧形式の移行には新しいファイル名を指定してください。");
+#endif
         if(replace && MessageBox.Show(this,path+"\n既存のファイルを置き換えますか？",Theme.AppName,
             MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)
             return false;

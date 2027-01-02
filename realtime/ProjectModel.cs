@@ -7,7 +7,9 @@ using Dtm.Editing;
 using Dtm.MidiDomain;
 
 readonly record struct ScheduledNote(int Id,Note Note,long Start,long End) {
-    public int Track => 0; // one type-0 SMF track
+    public int Track { get; init; }
+    public int TrackId { get; init; }
+    public int NoteId { get; init; }
     public int Channel => Note.Channel;
 }
 readonly record struct Source(int Channels,ImmutableArray<byte> Data) {
@@ -27,19 +29,39 @@ sealed class ProjectModel {
     public TempoMap Tempo { get; private set; }
     public Meter Meter { get; private set; }=new(4,4);
     public int SkippedMetaEvents { get; private set; }
+    public MidiTables Midi { get; private set; }=MidiTables.Empty;
+    public IReadOnlyList<Note> Notes { get; private set; }=ImmutableArray<Note>.Empty;
+    public bool NeedsNewFile { get; internal set; }
+
     public void ReplaceMidi(TempoMap map,Note[] notes,Meter meter=null,int skipped=0) {
         meter??=new Meter(4,4);
-        meter.TicksPerBar(map.Ppq);
-        if(skipped<0 || skipped>SmfReader.MaxEvents) throw new InvalidDataException("MIDI meta count");
-        if(map.SampleRate!=48000 || notes.Length>65536) throw new InvalidDataException("MIDI 上限を超えています。");
+        var next=MidiTables.Split(notes,meter.TicksPerBar(map.Ppq),Midi.Next);
+        ApplyMidi(next,map,meter,skipped);
+    }
+    public void CopyMidiFrom(ProjectModel source) {
+        ApplyMidi(source.Midi,source.Tempo,source.Meter,source.SkippedMetaEvents);
+        NeedsNewFile=source.NeedsNewFile;
+    }
+    public void ChangeBpm(decimal bpm) {
+        if(Tempo.GetPoints().Length!=1) throw new InvalidDataException("複数テンポは変更できません。");
+        ApplyMidi(Midi,new TempoMap(Tempo.Ppq,48000,new[]{TempoPoint.FromBpm(0,bpm)}),Meter,SkippedMetaEvents);
+    }
+    public void ApplyMidi(MidiTables candidate) => ApplyMidi(candidate,Tempo,Meter,SkippedMetaEvents);
+    public void ApplyMidi(MidiTables candidate,TempoMap map,Meter meter,int skipped) {
+        if(skipped<0 || skipped>SmfReader.MaxEvents || map.SampleRate!=48000)
+            throw new InvalidDataException("MIDI metadata");
+        var notes=candidate.Expand(meter.TicksPerBar(map.Ppq));
+        var plan=Compile(candidate,notes,map);
+        PlaybackFrames(plan.Frames);
+        if(!plan.Events.IsEmpty) _=new MidiRenderer(plan,0);
+        // Restoring a prior snapshot must never rewind the ID allocator.
+        Midi=candidate with {Next=candidate.Next.Merge(Midi.Next)};
+        Notes=notes;
         Tempo=map;
         Meter=meter;
         SkippedMetaEvents=skipped;
-        Notes.Clear();
-        Notes.AddRange(notes);
     }
     public RenderSnapshot PlanForMix() => Custom || Edited || Notes.Count!=0 ? Compile() : null;
-    public readonly List<Note> Notes=new();
     readonly Dictionary<string,Source> sources=new();
     readonly Dictionary<string,int> tracks=new();
     readonly int baseline;
@@ -76,7 +98,8 @@ sealed class ProjectModel {
         }
         baseline=Audio.UndoCount;
     }
-    public RenderSnapshot Compile() {
+    public RenderSnapshot Compile() => Compile(Midi,Notes,Tempo);
+    RenderSnapshot Compile(MidiTables tables,IReadOnlyList<Note> notes,TempoMap map) {
         var regions=ImmutableArray.CreateBuilder<Region>();
         foreach(var clip in Audio.Clips.OrderBy(c=>c.Start).ThenBy(c=>c.Id,StringComparer.Ordinal)) {
             if(!tracks.TryGetValue(clip.TrackId,out int track) ||
@@ -85,17 +108,23 @@ sealed class ProjectModel {
                 throw new InvalidDataException("Clip source or track mismatch");
             regions.Add(new Region(clip,track,source));
         }
-        if(Notes.Count>65536) throw new InvalidDataException("Event limit");
+
         long length=Audio.Length;
         var events=ImmutableArray.CreateBuilder<ScheduledNote>();
-        foreach(var note in Notes.OrderBy(n=>n?.StartTick)) {
-            if(note==null) throw new InvalidDataException("Missing note");
-            long start=Tempo.TickToFrame(note.StartTick);
-            long end=Math.Max(checked(start+1),Tempo.TickToFrame(note.EndTick));
+        var trackIndex=tables.Tracks.Select((t,i)=>(t.Id,i)).ToDictionary(x=>x.Id,x=>x.i);
+        var clipTracks=tables.Clips.ToDictionary(c=>c.Id,c=>c.TrackId);
+        foreach(int index in Enumerable.Range(0,notes.Count).OrderBy(i=>notes[i].StartTick)) {
+            var note=notes[index];
+            var row=tables.Rows[index];
+            int id=clipTracks[row.ClipId];
+            long start=map.TickToFrame(note.StartTick);
+            long end=Math.Max(checked(start+1),map.TickToFrame(note.EndTick));
             if(end>Audio.MaxEnd) throw new InvalidDataException("Note outside timeline");
             length=Math.Max(length,checked(end+MidiRenderer.Tail));
-            events.Add(new ScheduledNote(events.Count,note,start,end));
+            events.Add(new ScheduledNote(events.Count,note,start,end) {
+                Track=trackIndex[id],TrackId=id,NoteId=row.Id
+            });
         }
-        return new RenderSnapshot(length,regions.ToImmutable(),events.ToImmutable(),Tempo);
+        return new RenderSnapshot(length,regions.ToImmutable(),events.ToImmutable(),map);
     }
 }

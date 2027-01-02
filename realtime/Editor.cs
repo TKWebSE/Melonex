@@ -72,7 +72,7 @@ sealed partial class Studio {
     void RebuildModel() {
         var previous=model;
         model=new ProjectModel(mix,previous?.Tempo);
-        if(previous!=null) model.ReplaceMidi(previous.Tempo,previous.Notes.ToArray(),previous.Meter,previous.SkippedMetaEvents);
+        if(previous!=null) model.CopyMidiFrom(previous);
         mix.Plan=model.PlanForMix();
     }
     void RefreshChoices() {

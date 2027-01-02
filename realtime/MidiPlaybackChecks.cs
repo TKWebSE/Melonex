@@ -17,7 +17,7 @@ static class MidiPlaybackChecks {
     static Mix Prepare(params Note[] notes) {
         var mix=new Mix();
         var model=new ProjectModel(mix);
-        model.Notes.AddRange(notes);
+        model.ReplaceMidi(model.Tempo,notes);
         mix.Plan=model.Compile();
         return mix;
     }
@@ -39,7 +39,7 @@ static class MidiPlaybackChecks {
         var combined=new Mix{new Track{Name="pcm",Channels=1,Audio=new byte[8000]}};
         BitConverter.TryWriteBytes(combined[0].Audio.AsSpan(1200), (short)1000);
         var audio=new ProjectModel(combined);
-        audio.Notes.Add(n);
+        audio.ReplaceMidi(audio.Tempo,new[]{n});
         combined.Plan=audio.PlanForMix();
         Check(combined.Frames==4000 && Sample(Export(combined),600)==1000+Sample(wav,600),"sum");
         combined[0].Solo=true;
@@ -71,7 +71,7 @@ static class MidiPlaybackChecks {
         b.Read(buffer);
         Check(b.ActiveVoices==0,"tail ended");
         var fast=new ProjectModel(new Mix(),new TempoMap(32767,48000,new[]{new TempoPoint(0,1)}));
-        fast.Notes.Add(new Note(69,127,0,1));
+        fast.ReplaceMidi(fast.Tempo,new[]{new Note(69,127,0,1)});
         var minimum=new Mix{Plan=fast.Compile()};
         Check(minimum.Frames==481 && Sample(Export(minimum),15)!=0,"one frame gate");
 
@@ -99,8 +99,8 @@ static class MidiPlaybackChecks {
         var full=new Blocks(max,0);
         full.Read(buffer);
         Check(full.ActiveVoices==64 && buffer.All(x=>float.IsFinite(x) && x>=-1 && x<1),"polyphony");
-        foreach(var invalid in new[]{Prepare(pressure),Prepare(n,n)}) {
-            try { new Blocks(invalid,0); throw new Exception("voice rejection missing"); }
+        foreach(var invalid in new[]{pressure,new[]{n,n}}) {
+            try { new Blocks(Prepare(invalid),0); throw new Exception("voice rejection missing"); }
             catch(InvalidDataException) { }
         }
         UI();

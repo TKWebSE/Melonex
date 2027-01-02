@@ -32,7 +32,7 @@ static class StorageChecks {
             var mix=new Mix{new Track{Name="素材.wav",Audio=data,Channels=2,Pan=-25,Gain=150,Solo=true}};
             var model=new ProjectModel(mix,new TempoMap(480,48000,
                 new[]{new TempoPoint(0,500000),new TempoPoint(240,750000)}));
-            model.Notes.Add(new Note(60,85,120,240,5));
+            model.ReplaceMidi(model.Tempo,new[]{new Note(60,85,120,240,5)});
             model.Audio.SetFades("C1",40,40);
             model.Audio.SetGain("C1",.75);
             model.Audio.Split("C1",30,"right");
@@ -62,14 +62,14 @@ static class StorageChecks {
                 File.WriteAllBytes(bad,copy);
                 Reject(()=>Dtm2.Load(bad));
             }
-            Broken(a=>a[4]=3);
+            Broken(a=>a[4]=4);
             Broken(a=>a[52]=3);
             Broken(a=>BitConverter.GetBytes(-1).CopyTo(a,56));
             Broken(a=>BitConverter.GetBytes(int.MaxValue).CopyTo(a,60));
             Broken(a=>a[8]^=1,false);
             Broken(a=>BitConverter.GetBytes(int.MaxValue).CopyTo(a,48));
             Broken(a=>BitConverter.GetBytes(long.MaxValue).CopyTo(a,a.Length-8));
-            Broken(a=>BitConverter.GetBytes(double.NaN).CopyTo(a,a.Length-40));
+            Broken(a=>BitConverter.GetBytes(double.NaN).CopyTo(a,a.AsSpan().IndexOf(BitConverter.GetBytes(.75))));
             Broken(a=>a[a.AsSpan().IndexOf("素材.wav"u8)]=(byte)'/');
             Broken(a=>a[a.AsSpan().IndexOf(data)]^=1);
             // Independently encode schema 1, including a valid digest, so a
@@ -106,8 +106,8 @@ static class StorageChecks {
                     Check(ReferenceEquals(current,editor.mix.Plan) && File.ReadAllBytes(bad).SequenceEqual(prior));
                     var empty=new Mix();
                     var rejected=new ProjectModel(empty);
-                    rejected.Notes.AddRange(invalid);
-                    Reject(()=>Dtm2.Save(file,empty,rejected,true));
+                    Reject(()=>rejected.ReplaceMidi(rejected.Tempo,invalid));
+                    Check(rejected.Notes.Count==0);
                     Check(File.ReadAllBytes(file).SequenceEqual(original));
                 }
             }

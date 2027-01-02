@@ -32,7 +32,7 @@ static class IntegrationChecks {
         var source=Signal();
         var project=new ProjectModel(source,new TempoMap(480,48000,
             new[]{new TempoPoint(0,500000),new TempoPoint(480,1000000)}));
-        project.Notes.Add(new Note(60,80,240,480));
+        project.ReplaceMidi(project.Tempo,new[]{new Note(60,80,240,480)});
         var timeline=project.Audio;
         timeline.Trim("C1",20,30);
         timeline.Move("C1","T1",5);
@@ -42,7 +42,7 @@ static class IntegrationChecks {
         var plan=project.Compile();
         Check(plan.Events[0].Start==12000 && plan.Events[0].End==48000,"tempo boundary");
         Check(plan.Frames==48480,"release length");
-        project.Notes.Clear();
+        project.ReplaceMidi(project.Tempo,Array.Empty<Note>());
         plan=project.Compile();
         source.Plan=plan;
         timeline.Move("B","T1",3000000000L);
@@ -70,7 +70,7 @@ static class IntegrationChecks {
         timeline.Move("B","bad",0);
         Invalid(()=>project.Compile());
         var tiny=new ProjectModel(Signal(),new TempoMap(32767,48000,new[]{new TempoPoint(0,1)}));
-        tiny.Notes.Add(new Note(60,80,0,1));
+        tiny.ReplaceMidi(tiny.Tempo,new[]{new Note(60,80,0,1)});
         Check(tiny.Compile().Events[0].End==1,"one-frame minimum");
         using(var player=new Player(()=>new NullDevice())) {
             using var editor=new Studio(player);
