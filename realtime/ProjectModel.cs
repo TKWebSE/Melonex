@@ -113,8 +113,14 @@ sealed class ProjectModel {
         var events=ImmutableArray.CreateBuilder<ScheduledNote>();
         var trackIndex=tables.Tracks.Select((t,i)=>(t.Id,i)).ToDictionary(x=>x.Id,x=>x.i);
         var clipTracks=tables.Clips.ToDictionary(c=>c.Id,c=>c.TrackId);
+        var until=new int[16,128];
         foreach(int index in Enumerable.Range(0,notes.Count).OrderBy(i=>notes[i].StartTick)) {
             var note=notes[index];
+            // Sub-frame tick overlap can disappear after rounding. Also check the
+            // original musical interval before the renderer checks frame intervals.
+            if(until[note.Channel,note.Pitch]>note.StartTick)
+                throw new InvalidDataException("同一チャンネル・音高のノートが重なっています。");
+            until[note.Channel,note.Pitch]=note.EndTick;
             var row=tables.Rows[index];
             int id=clipTracks[row.ClipId];
             long start=map.TickToFrame(note.StartTick);

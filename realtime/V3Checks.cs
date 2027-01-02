@@ -148,6 +148,16 @@ static class V3Checks {
         Damage(206,128);
         Damage(210,0);
         Damage(214,1); // duplicate note ID
+        var clash=(byte[])original.Clone();
+        BitConverter.GetBytes(1).CopyTo(clash,218); // second note references first clip
+        BitConverter.GetBytes(0).CopyTo(clash,230); // same pitch, channel and interval
+        File.WriteAllBytes(bad,Signed(clash));
+        using(var ui=new Studio()) {
+            ui.OpenFile(file);
+            var prior=ui.mix;
+            Reject(()=>ui.OpenFile(bad));
+            Check(ReferenceEquals(prior,ui.mix),"failed v3 open preserved active project");
+        }
         File.WriteAllBytes(bad,Signed(original[..^1]));
         Reject(()=>Dtm2.Load(bad));
         File.WriteAllBytes(bad,Signed([..original,0]));
@@ -187,6 +197,10 @@ static class V3Checks {
         Check(map.FrameToTick(25)==1,"frame midpoint");
         var half=new TempoMap(960,48000,new[]{new TempoPoint(0,500010)});
         Check(half.TickToFrame(1000)==25001,"tick midpoint");
+        var subframe=new TempoMap(960,48000,new[]{new TempoPoint(0,10000)});
+        Check(subframe.TickToFrame(1)==subframe.TickToFrame(2),"rounded tie");
+        Reject(()=>m.ReplaceMidi(subframe,new[]{new Note(60,80,0,2),new Note(60,80,1,3)}));
+        Check(ReferenceEquals(slower.Tempo,m.Tempo),"reject hidden overlap");
         var notes=Enumerable.Range(0,64).Select(i=>new Note(60+i/16,90,0,240,i%16)).ToArray();
         m.ReplaceMidi(m.Tempo,notes);
         Check(m.Midi.Tracks.Length==16 && m.Compile().Events.Length==64,"16 channels and 64 voices");

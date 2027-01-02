@@ -100,7 +100,14 @@ static class MidiPlaybackChecks {
         full.Read(buffer);
         Check(full.ActiveVoices==64 && buffer.All(x=>float.IsFinite(x) && x>=-1 && x<1),"polyphony");
         foreach(var invalid in new[]{pressure,new[]{n,n}}) {
-            try { new Blocks(Prepare(invalid),0); throw new Exception("voice rejection missing"); }
+            try { Prepare(invalid); throw new Exception("model voice rejection missing"); }
+            catch(InvalidDataException) { }
+            // Test playback admission independently of the model validation above.
+            var uncheckedPlan=max.Plan with {
+                Events=System.Collections.Immutable.ImmutableArray.CreateRange(
+                    invalid.Select((v,i)=>new ScheduledNote(i,v,0,2500)))
+            };
+            try { new Blocks(new Mix{Plan=uncheckedPlan},0); throw new Exception("voice rejection missing"); }
             catch(InvalidDataException) { }
         }
         UI();
