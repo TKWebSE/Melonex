@@ -48,20 +48,8 @@ sealed partial class Studio {
     }
 
     internal void SetMidi(TempoMap tempo,Note[] notes,Meter meter=null,int skipped=0) {
-        var oldMeter=model.Meter;
-        int oldSkipped=model.SkippedMetaEvents;
-        var oldTempo=model.Tempo;
-        var oldNotes=model.Notes.ToArray();
-        try {
-            model.ReplaceMidi(tempo,notes,meter,skipped);
-            var plan=model.Compile();
-            ProjectModel.PlaybackFrames(plan.Frames);
-            if(!plan.Events.IsEmpty) _=new MidiRenderer(plan,0);
-            mix.Plan=model.PlanForMix();
-        } catch {
-            model.ReplaceMidi(oldTempo,oldNotes,oldMeter,oldSkipped);
-            throw;
-        }
+        model.ReplaceMidi(tempo,notes,meter,skipped);
+        mix.Plan=model.PlanForMix();
         dirty=true;
         frame=0;
         RefreshTracks();
